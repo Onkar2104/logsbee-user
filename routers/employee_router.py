@@ -125,3 +125,37 @@ def update_employee(employee_id: uuid.UUID, data: EmployeeUpdate,
     db.refresh(user)
     return {**UserResponse.model_validate(user).model_dump(),
             "is_active": user.is_active, "role_name": user.user_role.name if user.user_role else None}
+
+
+@router.post("/{employee_id}/restore")
+def restore_employee(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    user = db.scalar(select(User).where(User.id == employee_id,
+                     User.account_id == admin.account_id).with_for_update())
+    if not user:
+        raise HTTPException(404, "Employee not found.")
+    if user.user_role and user.user_role.is_system_role and user.user_role.name.strip().lower() in {"admin", "super admin"}:
+        raise HTTPException(403, "Administrator accounts are protected.")
+    if not user.is_deleted:
+        raise HTTPException(409, "Employee is not deleted.")
+    role = user.user_role
+    if not role or role.is_deleted or not ((role.account_id == admin.account_id and not role.is_system_role) or
+        (role.account_id is None and role.is_system_role and role.name.strip().lower() == "user")):
+        raise HTTPException(409, "Employee role is no longer valid. Contact support before restoring.")
+    user.is_deleted = False
+    user.is_active = False
+    user.deleted_at = None
+    user.deleted_by = None
+    user.deletion_reason = None
+    user.session_version += 1
+    user.updated_by = admin.id
+    db.commit()
+    return {"id": user.id, "is_deleted": False, "is_active": False}
+
+@router.delete("/{employee_id}")
+def delete_employee(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
+    user = db.scalar(select(User).where(User.id == employee_id, User.account_id == admin.account_id))
+    if not user or user.is_deleted:
+        raise HTTPException(404, "Employee not found.")
+    if user.id == admin.id or (user.user_role and user.user_role.is_system_role and user.user_role.name.strip().lower() in {"admin", "super admin"}):
+        raise HTTPException(403, "Administrator accounts are protected.")
+    raise HTTPException(409, "Deletion is disabled until atomic assignment protection is configured.")

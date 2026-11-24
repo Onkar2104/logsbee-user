@@ -95,7 +95,7 @@ def list_assignment_members(
     if not current_user.account_id or not current_user.account or not current_user.account.is_active or current_user.account.is_deleted:
         raise HTTPException(403, "Active organization membership is required.")
     check_permission(current_user, "clients.assign")
-    query = select(User).where(User.account_id == current_user.account_id, User.is_deleted.is_(False))
+    query = select(User).where(User.account_id == current_user.account_id, User.is_deleted.is_(False), User.is_active.is_(True))
     if search.strip():
         term = search.strip()
         query = query.where(or_(User.first_name.contains(term, autoescape=True),
@@ -128,6 +128,7 @@ def verify_same_account_membership(
     if (
         target_user is None
         or target_user.is_deleted
+        or not target_user.is_active
         or target_user.account_id != current_user.account_id
     ):
         raise HTTPException(status_code=404, detail="User not found in your account.")
