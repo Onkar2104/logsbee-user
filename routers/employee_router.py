@@ -1,4 +1,11 @@
 import uuid
+import os
+import json
+from datetime import datetime, timezone
+from urllib.request import Request, urlopen, HTTPRedirectHandler, build_opener
+from urllib.error import HTTPError, URLError
+from fastapi.security import HTTPAuthorizationCredentials
+from core.auth_dependencies import security
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from models.user_role_model import UserRole
@@ -170,11 +177,57 @@ def restore_employee(employee_id: uuid.UUID, db: Session = Depends(get_db), admi
     db.commit()
     return {"id": user.id, "is_deleted": False, "is_active": False}
 
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
 @router.delete("/{employee_id}")
-def delete_employee(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
-    user = db.scalar(select(User).where(User.id == employee_id, User.account_id == admin.account_id))
-    if not user or user.is_deleted:
+def delete_employee(employee_id: uuid.UUID, db: Session = Depends(get_db),
+                    admin=Depends(require_admin),
+                    credentials: HTTPAuthorizationCredentials = Depends(security)):
+    # Explicit deployment opt-in until recovery and concurrency tests pass.
+    base = os.environ.get("VOICEDOCS_INTERNAL_API_URL", "").rstrip("/")
+    if os.environ.get("EMPLOYEE_DELETION_ENABLED", "").lower() != "true" or not base:
+        raise HTTPException(409, "Employee deletion is not enabled.")
+    user = db.scalar(select(User).where(User.id == employee_id,
+                     User.account_id == admin.account_id).with_for_update())
+    if not user:
         raise HTTPException(404, "Employee not found.")
-    if user.id == admin.id or (user.user_role and user.user_role.is_system_role and user.user_role.name.strip().lower() in {"admin", "super admin"}):
+    if user.id == admin.id or is_account_admin(user):
         raise HTTPException(403, "Administrator accounts are protected.")
-    raise HTTPException(409, "Deletion is disabled until atomic assignment protection is configured.")
+    if user.is_deleted:
+        return {"id": user.id, "is_deleted": True, "is_active": False}
+    if user.is_active:
+        raise HTTPException(409, "Deactivate employee first.")
+    request = Request(f"{base}/employees/{employee_id}/deletion-authorization",
+                      headers={"Authorization": f"Bearer {credentials.credentials}",
+                               "Accept": "application/json"})
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=10) as response:
+            evidence = json.loads(response.read(16384))
+    except HTTPError as exc:
+        if exc.code == 409:
+            raise HTTPException(409, "Prepare deletion and reassign all clients and cases first.")
+        raise HTTPException(503, "Deletion authorization unavailable.")
+    except (URLError, OSError, ValueError):
+        raise HTTPException(503, "Deletion authorization unavailable.")
+    if not isinstance(evidence, dict) or (
+        evidence.get("account_id") != str(admin.account_id)
+        or evidence.get("employee_id") != str(employee_id)
+        or evidence.get("actor_id") != str(admin.id)
+        or evidence.get("assignments_blocked") is not True
+        or evidence.get("assigned_clients") != 0
+        or evidence.get("assigned_cases") != 0
+    ):
+        raise HTTPException(409, "Invalid deletion authorization.")
+    user.is_deleted = True
+    user.is_active = False
+    user.deleted_at = datetime.now(timezone.utc)
+    user.deleted_by = admin.id
+    user.updated_by = admin.id
+    user.deletion_reason = "Organization administrator requested deletion"
+    user.session_version += 1
+    audit(db, admin.account_id, admin.id, user.id, "employee_deleted", {})
+    db.commit()
+    return {"id": user.id, "is_deleted": True, "is_active": False}
