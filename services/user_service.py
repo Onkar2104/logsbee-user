@@ -27,7 +27,7 @@ class UserService:
     def create_user(db: Session, data: UserCreate, current_user):
         # Platform Super Admin creates accounts and their first Admin via
         # AccountService. This endpoint is for account Admins only.
-        check_permission(current_user, "users.create")
+        raise HTTPException(409, "Use employee email invitations to create organization users.")
         if current_user.account_id is None:
             raise HTTPException(status_code=403, detail="Account-scoped user creation is required.")
 
@@ -88,7 +88,7 @@ class UserService:
     def update_user(db: Session, user_id: uuid.UUID, data: UserUpdate, current_user):
         user = UserService.get_user(db, user_id, current_user)
         if user.id != current_user.id:
-            check_permission(current_user, "users.update")
+            raise HTTPException(403, "Use the employee management API to update other users.")
         changes = data.model_dump(exclude_unset=True)
 
         # A normal user may update their own profile, but cannot change roles.
@@ -118,6 +118,8 @@ class UserService:
                 if not is_super_admin(current_user) and role.account_id is None and role.name.strip().lower() != "user":
                     raise HTTPException(status_code=403, detail="This system role cannot be assigned.")
 
+        if changes.get("email") is not None and changes["email"].strip().lower() != user.email:
+            raise HTTPException(403, "Email changes require verification.")
         if changes.get("email") is not None:
             email = changes["email"].strip().lower()
             if email != user.email and UserRepository.email_exists(db, email, user.id):
