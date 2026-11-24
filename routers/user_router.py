@@ -57,7 +57,7 @@ def get_current_user_profile(
             "name": role.name,
             "is_system_role": role.is_system_role,
         } if role else None,
-        "permission_codes": sorted(permission.code for permission in role.permissions) if role else [],
+        "permission_codes": sorted(permission.code for permission in role.permissions) if role and role.account_id == current_user.account_id and not role.is_deleted else [],
         "account": {
             "id": str(account.account_id),
             "name": account.name,
@@ -77,6 +77,35 @@ def get_current_user_profile(
         ],
     }
 
+
+
+@router.get("/assignment-members")
+def list_assignment_members(
+    page: int = Query(1, ge=1),
+    page_size: int = Query(10, ge=1, le=100),
+    search: str = Query("", max_length=255),
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    from fastapi import HTTPException
+    from sqlalchemy import select, func, or_
+    from models.user_model import User
+    from core.user_permissions import check_permission
+
+    if not current_user.account_id or not current_user.account or not current_user.account.is_active or current_user.account.is_deleted:
+        raise HTTPException(403, "Active organization membership is required.")
+    check_permission(current_user, "clients.assign")
+    query = select(User).where(User.account_id == current_user.account_id, User.is_deleted.is_(False))
+    if search.strip():
+        term = search.strip()
+        query = query.where(or_(User.first_name.contains(term, autoescape=True),
+                                User.last_name.contains(term, autoescape=True),
+                                User.email.contains(term, autoescape=True)))
+    total = db.scalar(select(func.count()).select_from(query.subquery()))
+    rows = db.scalars(query.order_by(User.first_name, User.last_name, User.id).offset((page-1)*page_size).limit(page_size)).all()
+    return {"items": [{"id": str(u.id), "first_name": u.first_name, "last_name": u.last_name, "email": u.email} for u in rows],
+            "pagination": {"page": page, "page_size": page_size, "total_records": total,
+                           "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size < total, "has_previous": page > 1}}
 
 
 @router.get("/membership/{user_id}")
