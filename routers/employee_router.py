@@ -78,7 +78,7 @@ def change_status(db, admin, employee_id, active):
     user = db.scalar(select(User).where(User.id == employee_id, User.account_id == admin.account_id).with_for_update())
     if user is None or user.is_deleted:
         raise HTTPException(404, "Employee not found.")
-    if user.id == admin.id or is_account_admin(user):
+    if user.id == admin.id or (user.user_role and user.user_role.is_system_role and user.user_role.name.strip().lower() in {'admin', 'super admin'}):
         raise HTTPException(403, "Administrator accounts are protected.")
     if user.is_active != active:
         user.is_active = active
@@ -194,7 +194,7 @@ def delete_employee(employee_id: uuid.UUID, db: Session = Depends(get_db),
                      User.account_id == admin.account_id).with_for_update())
     if not user:
         raise HTTPException(404, "Employee not found.")
-    if user.id == admin.id or is_account_admin(user):
+    if user.id == admin.id or (user.user_role and user.user_role.is_system_role and user.user_role.name.strip().lower() in {'admin', 'super admin'}):
         raise HTTPException(403, "Administrator accounts are protected.")
     if user.is_deleted:
         return {"id": user.id, "is_deleted": True, "is_active": False}
