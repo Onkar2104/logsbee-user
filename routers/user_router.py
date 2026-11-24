@@ -90,7 +90,7 @@ def list_assignment_members(
     from fastapi import HTTPException
     from sqlalchemy import select, func, or_
     from models.user_model import User
-    from core.user_permissions import check_permission
+    from core.user_permissions import check_permission, has_permission
 
     if not current_user.account_id or not current_user.account or not current_user.account.is_active or current_user.account.is_deleted:
         raise HTTPException(403, "Active organization membership is required.")
@@ -103,7 +103,9 @@ def list_assignment_members(
                                 User.email.contains(term, autoescape=True)))
     total = db.scalar(select(func.count()).select_from(query.subquery()))
     rows = db.scalars(query.order_by(User.first_name, User.last_name, User.id).offset((page-1)*page_size).limit(page_size)).all()
-    return {"items": [{"id": str(u.id), "first_name": u.first_name, "last_name": u.last_name, "email": u.email} for u in rows],
+    return {"items": [{"id": str(u.id), "first_name": u.first_name, "last_name": u.last_name, "email": u.email, "role_name": u.user_role.name if u.user_role else None,
+                        "can_view_clients": has_permission(u, "clients.view"),
+                        "can_view_cases": has_permission(u, "cases.view")} for u in rows],
             "pagination": {"page": page, "page_size": page_size, "total_records": total,
                            "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size < total, "has_previous": page > 1}}
 
