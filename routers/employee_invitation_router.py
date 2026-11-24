@@ -1,9 +1,10 @@
 import secrets
 import uuid
+from typing import Literal
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from pydantic import BaseModel, Field, SecretStr
-from sqlalchemy import select
+from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from core.database import get_db
@@ -88,7 +89,7 @@ def resend(request: Request, invitation_id: uuid.UUID, db: Session = Depends(get
         raise HTTPException(429, "Wait 60 seconds before resending.")
     allowed_role(db, item.role_id, item.account_id)
     item.invited_by = admin.id
-    return issue(db, item)
+    return issue(db, item, 'employee_invitation_reissued')
 
 @router.post("/verify")
 @limiter.limit("5/minute")
@@ -117,3 +118,57 @@ def accept(request: Request, data: Accept, db: Session = Depends(get_db)):
         db.rollback()
         raise HTTPException(409, "Unable to accept invitation.")
     return {"message": "Employee account created. You can now sign in."}
+
+
+@router.get("")
+def list_invitations(page: int = Query(1, ge=1),
+                     page_size: int = Query(10, ge=1, le=100),
+                     search: str = Query("", max_length=255),
+                     status: Literal["all", "pending", "expired", "accepted"] = "all",
+                     db: Session = Depends(get_db), admin=Depends(require_admin)):
+    stamp = now()
+    q = select(EmployeeInvitation).where(EmployeeInvitation.account_id == admin.account_id)
+    if status == "accepted":
+        q = q.where(EmployeeInvitation.consumed_at.is_not(None))
+    elif status == "pending":
+        q = q.where(EmployeeInvitation.consumed_at.is_(None),
+                    EmployeeInvitation.expires_at > stamp, EmployeeInvitation.attempts < 5)
+    elif status == "expired":
+        q = q.where(EmployeeInvitation.consumed_at.is_(None),
+                    or_(EmployeeInvitation.expires_at <= stamp, EmployeeInvitation.attempts >= 5))
+    if search.strip():
+        term = search.strip()
+        q = q.where(or_(EmployeeInvitation.email.contains(term, autoescape=True),
+                        EmployeeInvitation.first_name.contains(term, autoescape=True),
+                        EmployeeInvitation.last_name.contains(term, autoescape=True)))
+    total = db.scalar(select(func.count()).select_from(q.subquery()))
+    rows = db.scalars(q.order_by(EmployeeInvitation.sent_at.desc(), EmployeeInvitation.id)
+                      .offset((page-1)*page_size).limit(page_size)).all()
+    return {"items": [{
+        "id": row.id, "email": row.email, "first_name": row.first_name,
+        "last_name": row.last_name, "role_id": row.role_id,
+        "status": "accepted" if row.consumed_at else (
+            "expired" if row.expires_at <= stamp or row.attempts >= 5 else "pending"),
+        "sent_at": row.sent_at.isoformat() + "Z",
+        "expires_at": row.expires_at.isoformat() + "Z",
+        "resend_after": max(0, 60 - int((stamp-row.sent_at).total_seconds()))
+    } for row in rows], "pagination": {
+        "page": page, "page_size": page_size, "total_records": total,
+        "total_pages": (total+page_size-1)//page_size,
+        "has_next": page*page_size < total, "has_previous": page > 1}}
+
+@router.delete("/{invitation_id}")
+def cancel_invitation(invitation_id: uuid.UUID, db: Session = Depends(get_db),
+                      admin=Depends(require_admin)):
+    item = db.scalar(select(EmployeeInvitation).where(
+        EmployeeInvitation.id == invitation_id,
+        EmployeeInvitation.account_id == admin.account_id).with_for_update())
+    if not item:
+        raise HTTPException(404, "Invitation not found.")
+    if item.consumed_at:
+        raise HTTPException(409, "Accepted invitations cannot be cancelled.")
+    audit(db, admin.account_id, admin.id, None, "employee_invitation_cancelled",
+          {"invitation_id": str(item.id), "role_id": str(item.role_id)})
+    db.delete(item)
+    db.commit()
+    return {"cancelled": True}
