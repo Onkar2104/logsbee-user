@@ -7,13 +7,13 @@ ADMIN_ROLES = {"admin", "super admin"}
 def get_user_role(current_user) -> str:
     return (
         current_user.user_role.name.strip().lower()
-        if current_user and current_user.user_role
+        if current_user and current_user.is_active and current_user.user_role
         else ""
     )
 
 
 def is_super_admin(current_user) -> bool:
-    return bool(current_user and current_user.user_role and current_user.user_role.is_system_role and not current_user.user_role.is_deleted and not current_user.is_deleted and get_user_role(current_user) == "super admin" and current_user.account_id is None)
+    return bool(current_user and current_user.is_active and current_user.user_role and current_user.user_role.is_system_role and not current_user.user_role.is_deleted and not current_user.is_deleted and get_user_role(current_user) == "super admin" and current_user.account_id is None)
 
 
 def is_account_admin(current_user) -> bool:
@@ -24,7 +24,7 @@ def has_permission(current_user, permission_code: str) -> bool:
     if is_super_admin(current_user) or is_account_admin(current_user):
         return True
     role = getattr(current_user, "user_role", None)
-    if not role or role.is_deleted or current_user.is_deleted or current_user.account_id is None or role.account_id != current_user.account_id or not current_user.account or not current_user.account.is_active or current_user.account.is_deleted:
+    if not role or role.is_deleted or not current_user.is_active or current_user.is_deleted or current_user.account_id is None or role.account_id != current_user.account_id or not current_user.account or not current_user.account.is_active or current_user.account.is_deleted:
         return False
     return any(permission.code == permission_code for permission in role.permissions)
 
