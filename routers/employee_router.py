@@ -2,6 +2,7 @@ import uuid
 from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from models.user_role_model import UserRole
+from models.employee_audit_model import EmployeeAudit, audit
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
@@ -45,6 +46,18 @@ def list_employees(
                            "total_pages": (total+page_size-1)//page_size,
                            "has_next": page*page_size < total, "has_previous": page > 1}}
 
+@router.get("/activity")
+def activity(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
+             db: Session = Depends(get_db), admin=Depends(require_admin)):
+    q = db.query(EmployeeAudit).filter_by(account_id=admin.account_id)
+    total = q.count()
+    rows = q.order_by(EmployeeAudit.created_at.desc(), EmployeeAudit.id.desc()).offset((page-1)*page_size).limit(page_size).all()
+    return {"items": [{"id": r.id, "actor_id": r.actor_id, "employee_id": r.employee_id,
+                       "action": r.action, "details": r.details,
+                       "created_at": r.created_at.isoformat() + "Z"} for r in rows],
+            "pagination": {"page": page, "page_size": page_size, "total_records": total,
+                           "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
+
 @router.get("/{employee_id}")
 def employee_details(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     user = db.scalar(select(User).where(User.id == employee_id, User.account_id == admin.account_id))
@@ -64,6 +77,7 @@ def change_status(db, admin, employee_id, active):
         user.is_active = active
         user.session_version += 1
         user.updated_by = admin.id
+        audit(db, admin.account_id, admin.id, user.id, 'employee_activated' if active else 'employee_deactivated', {})
         db.commit()
     return {"id": user.id, "is_active": user.is_active}
 
@@ -114,12 +128,16 @@ def update_employee(employee_id: uuid.UUID, data: EmployeeUpdate,
                 (role.account_id is None and role.is_system_role and role.name.strip().lower() == "user")
             ):
                 raise HTTPException(400, "Invalid employee role.")
+            audit(db, admin.account_id, admin.id, user.id, 'employee_role_changed', {'previous_role_id': str(user.user_role_id), 'new_role_id': str(role.id)})
             user.user_role_id = role.id
             user.session_version += 1
     if "contact" in changes and changes["contact"] != user.contact:
         user.is_contact_verified = False
+    changed_fields = sorted(field for field, value in changes.items() if getattr(user, field) != value)
     for field, value in changes.items():
         setattr(user, field, value)
+    if changed_fields:
+        audit(db, admin.account_id, admin.id, user.id, 'employee_profile_updated', {'fields': changed_fields})
     user.updated_by = admin.id
     db.commit()
     db.refresh(user)
@@ -148,6 +166,7 @@ def restore_employee(employee_id: uuid.UUID, db: Session = Depends(get_db), admi
     user.deletion_reason = None
     user.session_version += 1
     user.updated_by = admin.id
+    audit(db, admin.account_id, admin.id, user.id, "employee_restored", {"is_active": False})
     db.commit()
     return {"id": user.id, "is_deleted": False, "is_active": False}
 

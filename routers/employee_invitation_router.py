@@ -11,6 +11,7 @@ from core.limiter import limiter
 from core.security import hash_password, verify_password
 from core.user_permissions import is_account_admin
 from models.employee_invitation_model import EmployeeInvitation
+from models.employee_audit_model import audit
 from models.user_model import User
 from models.user_role_model import UserRole
 from providers.email_provider import EmailProvider
@@ -41,7 +42,7 @@ def allowed_role(db, role_id, account_id):
         raise HTTPException(400, "Invalid employee role.")
     return role
 
-def issue(db, item):
+def issue(db, item, action):
     stamp = now()
     otp = f"{secrets.randbelow(1000000):06d}"
     item.otp_hash = hash_password(otp)
@@ -49,6 +50,8 @@ def issue(db, item):
     item.expires_at = stamp + timedelta(minutes=5)
     item.attempts = 0
     try:
+        db.flush()
+        audit(db, item.account_id, item.invited_by, None, action, {'invitation_id': str(item.id), 'role_id': str(item.role_id)})
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -72,7 +75,7 @@ def invite(request: Request, data: Invite, db: Session = Depends(get_db), admin=
     item = EmployeeInvitation(account_id=admin.account_id, role_id=data.role_id, invited_by=admin.id,
                               email=email, first_name=data.first_name.strip(), last_name=data.last_name.strip())
     db.add(item)
-    return issue(db, item)
+    return issue(db, item, 'employee_invitation_created')
 
 @router.post("/{invitation_id}/resend")
 @limiter.limit("3/minute")
@@ -107,6 +110,8 @@ def accept(request: Request, data: Accept, db: Session = Depends(get_db)):
     db.add(user)
     item.consumed_at = now()
     try:
+        db.flush()
+        audit(db, item.account_id, user.id, user.id, 'employee_invitation_accepted', {'invitation_id': str(item.id), 'invited_by': str(item.invited_by)})
         db.commit()
     except IntegrityError:
         db.rollback()
