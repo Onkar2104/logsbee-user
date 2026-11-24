@@ -12,6 +12,7 @@ from core.user_permissions import (
     check_user_role,
     get_user_role,
     is_super_admin,
+    is_account_admin,
     check_permission,
 )
 from models.user_model import User
@@ -92,6 +93,10 @@ class UserService:
 
         # A normal user may update their own profile, but cannot change roles.
         if "user_role_id" in changes:
+            if not (is_account_admin(current_user) or is_super_admin(current_user)):
+                raise HTTPException(403, "Administrator required for role changes.")
+            if user.id == current_user.id or is_account_admin(user):
+                raise HTTPException(403, "Administrator role is protected.")
             check_permission(current_user, "users.update")
             if not is_super_admin(current_user) and (
                 user.account_id != current_user.account_id
@@ -146,6 +151,8 @@ class UserService:
             check_permission(current_user, "users.delete")
         elif not is_super_admin(current_user):
             raise HTTPException(status_code=403, detail="Permission denied.")
+        if user.account_id is not None:
+            raise HTTPException(409, 'Employee deletion requires assignment validation; not yet available.')
         user.is_deleted = True
         user.deleted_at = datetime.now(timezone.utc)
         user.deleted_by = current_user.id
