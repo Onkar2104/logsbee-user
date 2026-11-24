@@ -21,6 +21,7 @@ from models.user_settings_model import UserSettings
 
 from routers.user_router import router as user_router
 from routers.employee_router import router as employee_router
+from routers.employee_invitation_router import router as employee_invitation_router
 from routers.account_router import router as account_router
 from routers.role_router import router as role_router
 from routers.product_router import router as product_router
@@ -57,6 +58,7 @@ app.include_router(role_router)
 app.include_router(product_router)
 app.include_router(user_router)
 app.include_router(employee_router)
+app.include_router(employee_invitation_router)
 app.include_router(verification_router)
 app.include_router(forgot_password_router)
 app.include_router(auth_router)
