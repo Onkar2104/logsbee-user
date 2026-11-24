@@ -1,5 +1,7 @@
 import uuid
 from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+from models.user_role_model import UserRole
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, func, or_
 from sqlalchemy.orm import Session
@@ -21,13 +23,15 @@ def list_employees(
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
     search: str = Query("", max_length=255),
-    status: Literal["all", "current", "deleted"] = "current",
+    status: Literal["all", "current", "deleted", "active", "inactive"] = "current",
     db: Session = Depends(get_db),
     admin=Depends(require_admin),
 ):
     query = select(User).where(User.account_id == admin.account_id)
     if status != "all":
         query = query.where(User.is_deleted.is_(status == "deleted"))
+    if status in ("active", "inactive"):
+        query = query.where(User.is_active.is_(status == "active"))
     if search.strip():
         term = search.strip()
         query = query.where(or_(User.first_name.contains(term, autoescape=True),
@@ -70,3 +74,54 @@ def deactivate(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depe
 @router.post("/{employee_id}/activate")
 def activate(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     return change_status(db, admin, employee_id, True)
+
+
+class EmployeeUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    first_name: str | None = Field(default=None, min_length=1, max_length=100)
+    last_name: str | None = Field(default=None, min_length=1, max_length=100)
+    contact: str | None = Field(default=None, max_length=20)
+    country: str | None = Field(default=None, max_length=100)
+    state: str | None = Field(default=None, max_length=100)
+    zip_code: str | None = Field(default=None, max_length=20)
+    address: str | None = Field(default=None, max_length=2000)
+    user_role_id: uuid.UUID | None = None
+
+    @field_validator("first_name", "last_name")
+    @classmethod
+    def validate_name(cls, value):
+        if value is None or not value.strip():
+            raise ValueError("Name cannot be empty.")
+        return value.strip()
+
+@router.patch("/{employee_id}")
+def update_employee(employee_id: uuid.UUID, data: EmployeeUpdate,
+                    db: Session = Depends(get_db), admin=Depends(require_admin)):
+    user = db.scalar(select(User).where(User.id == employee_id,
+                     User.account_id == admin.account_id).with_for_update())
+    if not user or user.is_deleted:
+        raise HTTPException(404, "Employee not found.")
+    changes = data.model_dump(exclude_unset=True)
+    if "user_role_id" in changes:
+        role_id = changes.pop("user_role_id")
+        if role_id != user.user_role_id:
+            if user.id == admin.id or (user.user_role and user.user_role.is_system_role
+                                       and user.user_role.name.strip().lower() in {"admin", "super admin"}):
+                raise HTTPException(403, "Administrator role is protected.")
+            role = db.get(UserRole, role_id) if role_id else None
+            if not role or role.is_deleted or role.name.strip().lower() in {"admin", "super admin"} or not (
+                (role.account_id == admin.account_id and not role.is_system_role) or
+                (role.account_id is None and role.is_system_role and role.name.strip().lower() == "user")
+            ):
+                raise HTTPException(400, "Invalid employee role.")
+            user.user_role_id = role.id
+            user.session_version += 1
+    if "contact" in changes and changes["contact"] != user.contact:
+        user.is_contact_verified = False
+    for field, value in changes.items():
+        setattr(user, field, value)
+    user.updated_by = admin.id
+    db.commit()
+    db.refresh(user)
+    return {**UserResponse.model_validate(user).model_dump(),
+            "is_active": user.is_active, "role_name": user.user_role.name if user.user_role else None}
