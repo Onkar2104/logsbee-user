@@ -119,6 +119,7 @@ def verify_same_account_membership(
     """Confirm that a target user is active and belongs to the caller's account."""
     from fastapi import HTTPException
     from repositories.user_repository import UserRepository
+    from core.user_permissions import has_permission
 
     if current_user.account_id is None:
         raise HTTPException(status_code=403, detail="Account membership is required.")
@@ -137,6 +138,8 @@ def verify_same_account_membership(
         "first_name": target_user.first_name,
         "last_name": target_user.last_name,
         "email": target_user.email,
+        "can_view_clients": has_permission(target_user, "clients.view"),
+        "can_view_cases": has_permission(target_user, "cases.view"),
     }
 
 
