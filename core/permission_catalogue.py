@@ -23,6 +23,16 @@ PERMISSIONS = [
     ("cases.create", "Create cases", "Create cases for accessible clients within the account."),
     ("cases.update", "Update cases", "Update cases belonging to accessible clients within the account."),
     ("cases.archive", "Archive cases", "Archive and restore cases belonging to accessible clients within the account."),
+    ("payments.view", "View payments", "View payments within authorized organization scope."),
+    ("payments.manage", "Manage fees", "Manage fees within authorized organization scope."),
+    ("payments.record", "Record payments", "Record payments within authorized organization scope."),
+    ("payments.reverse", "Reverse payments", "Reverse payments within authorized organization scope."),
+    ("payments.receipts.view", "View receipts", "View receipts within authorized organization scope."),
+    ("payments.receipts.send", "Send receipts", "Send receipts within authorized organization scope."),
+    ("payments.reminders.manage", "Manage reminders", "Manage reminders within authorized organization scope."),
+    ("payments.expenses.view", "View expenses", "View expenses within authorized organization scope."),
+    ("payments.expenses.manage", "Manage expenses", "Manage expenses within authorized organization scope."),
+    ("payments.reports.view", "View financial reports", "View financial reports within authorized organization scope."),
 ]
 
 
