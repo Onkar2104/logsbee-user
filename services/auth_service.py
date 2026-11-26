@@ -21,6 +21,8 @@ class LoginService:
 
     @staticmethod
     def _check_account_active(user):
+        if not user.is_active or user.is_deleted:
+            raise HTTPException(403, 'Employee account is inactive.')
         if user.account_id is not None:
             account = user.account
             if account is None or not account.is_active or account.is_deleted:
@@ -54,10 +56,10 @@ class LoginService:
         return {
             "requires_2fa": False,
             "access_token": create_access_token(
-                str(user.id)
+                str(user.id), user.session_version
             ),
             "refresh_token": create_refresh_token(
-                str(user.id)
+                str(user.id), user.session_version
             ),
             "token_type": "bearer",
         }
@@ -180,7 +182,7 @@ class LoginService:
             user_uuid,
         )
 
-        if not user or user.is_deleted:
+        if not user or user.is_deleted or not user.is_active or payload.get('sv', 0) != user.session_version:
 
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
@@ -192,7 +194,7 @@ class LoginService:
 
         return {
             "access_token": create_access_token(
-                str(user.id)
+                str(user.id), user.session_version
             ),
             "token_type": "bearer",
         }

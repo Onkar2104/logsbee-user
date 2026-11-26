@@ -22,11 +22,12 @@ def verify_password(
         hashed_password,
     )
 
-def create_access_token(user_id: str) -> str:
+def create_access_token(user_id: str, session_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
 
     payload = {
         "sub": user_id,
+        "sv": session_version,
         "type": "access",
         "jti": str(uuid4()),
         "iat": now,
@@ -42,11 +43,12 @@ def create_access_token(user_id: str) -> str:
     )
 
 
-def create_refresh_token(user_id: str) -> str:
+def create_refresh_token(user_id: str, session_version: int = 0) -> str:
     now = datetime.now(timezone.utc)
 
     payload = {
         "sub": user_id,
+        "sv": session_version,
         "type": "refresh",
         "jti": str(uuid4()),
         "iat": now,

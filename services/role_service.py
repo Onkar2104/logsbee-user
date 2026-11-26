@@ -5,7 +5,7 @@ from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from core.user_permissions import check_permission, is_super_admin
+from core.user_permissions import check_permission, is_super_admin, is_account_admin
 from models.user_role_model import UserRole
 from repositories.permission_repository import PermissionRepository
 from repositories.role_repository import RoleRepository
@@ -38,7 +38,8 @@ class RoleService:
 
     @staticmethod
     def create_role(db: Session, data: RoleCreate, current_user):
-        RoleService._require_account_permission(current_user, "roles.manage")
+        if not is_account_admin(current_user):
+            raise HTTPException(403, "Organization administrator required.")
         name = data.name.strip()
         if RoleRepository.get_by_name(db, current_user.account_id, name):
             raise HTTPException(status_code=409, detail="A role with this name already exists.")
@@ -68,7 +69,8 @@ class RoleService:
 
     @staticmethod
     def update_role(db: Session, role_id: uuid.UUID, data: RoleUpdate, current_user):
-        RoleService._require_account_permission(current_user, "roles.manage")
+        if not is_account_admin(current_user):
+            raise HTTPException(403, "Organization administrator required.")
         role = RoleRepository.get_by_id(db, role_id)
         if not role or role.account_id != current_user.account_id or role.is_system_role:
             raise HTTPException(status_code=404, detail="Custom role not found.")
@@ -102,7 +104,8 @@ class RoleService:
 
     @staticmethod
     def delete_role(db: Session, role_id: uuid.UUID, current_user):
-        RoleService._require_account_permission(current_user, "roles.manage")
+        if not is_account_admin(current_user):
+            raise HTTPException(403, "Organization administrator required.")
         role = RoleRepository.get_by_id(db, role_id)
         if not role or role.account_id != current_user.account_id or role.is_system_role:
             raise HTTPException(status_code=404, detail="Custom role not found.")

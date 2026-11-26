@@ -31,7 +31,7 @@ def get_current_user(
 
     user = UserRepository.get_by_id(db, user_id)
 
-    if not user or user.is_deleted:
+    if not user or user.is_deleted or not user.is_active or payload.get('sv', 0) != user.session_version:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
