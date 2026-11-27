@@ -7,6 +7,8 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
+    voicedocs_reminder_service_token: str = ""
+
     email_provider: str = ""
 
     gmail_address: str = ""

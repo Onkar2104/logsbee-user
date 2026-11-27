@@ -19,6 +19,7 @@ from models.password_reset_otp_model import PasswordResetOTP
 from models.password_history_model import PasswordHistory
 from models.user_settings_model import UserSettings
 
+from routers.internal_reminder_router import router as internal_reminder_router
 from routers.user_router import router as user_router
 from routers.employee_router import router as employee_router
 from routers.employee_invitation_router import router as employee_invitation_router
@@ -57,6 +58,7 @@ app.include_router(account_router)
 app.include_router(role_router)
 app.include_router(product_router)
 app.include_router(user_router)
+app.include_router(internal_reminder_router)
 app.include_router(employee_router)
 app.include_router(employee_invitation_router)
 app.include_router(verification_router)
