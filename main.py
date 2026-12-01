@@ -59,8 +59,10 @@ app.include_router(role_router)
 app.include_router(product_router)
 app.include_router(user_router)
 app.include_router(internal_reminder_router)
-app.include_router(employee_router)
+# Register the static invitation paths before /employees/{employee_id}.
+# Starlette matches routes in registration order, before UUID validation.
 app.include_router(employee_invitation_router)
+app.include_router(employee_router)
 app.include_router(verification_router)
 app.include_router(forgot_password_router)
 app.include_router(auth_router)
