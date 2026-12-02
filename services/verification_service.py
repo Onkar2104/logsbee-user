@@ -337,10 +337,10 @@ class VerificationService:
             purpose,
         )
 
-        user = VerificationService._get_user(
-            db,
-            user_id,
-        )
+        # Serialize with OTP issuance and other sensitive actions.
+        user = lock_user(db, user_id)
+        if user is None or user.is_deleted:
+            raise HTTPException(404, "User not found")
 
   
         if purpose == "account_email_verification":
@@ -360,12 +360,12 @@ class VerificationService:
         elif purpose == "two_factor_activation":
             if not user.is_email_verified:
                 raise HTTPException(status_code=403, detail="Email is not verified")
-            if get_or_create_user_settings(db, user.id).two_factor_enabled:
+            if get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled:
                 return {"message": "Two-factor authentication is already enabled"}
 
         elif purpose == "login_2fa":
 
-            if not get_or_create_user_settings(db, user.id).two_factor_enabled:
+            if not get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled:
                 raise HTTPException(
                     status_code=400,
                     detail="Two-factor authentication is not enabled",
@@ -494,7 +494,7 @@ class VerificationService:
             if purpose == "account_email_verification":
                 user.account.is_email_verified = True
             elif purpose == "two_factor_activation":
-                get_or_create_user_settings(db, user.id).two_factor_enabled = True
+                get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled = True
             elif purpose == "email_verification":
                 user.is_email_verified = True
                 if (
