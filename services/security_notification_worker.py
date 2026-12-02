@@ -22,6 +22,7 @@ LABELS = {
     "other_sessions_revoked": "Other devices signed out",
     "all_sessions_revoked": "All sessions signed out",
     "refresh_reuse": "Possible session credential reuse detected",
+    "repeated_login_failures": "Repeated unsuccessful sign-in attempts detected",
 }
 
 def run_cycle(db, *, limit=25, dry_run=False):
