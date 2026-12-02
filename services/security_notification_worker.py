@@ -47,7 +47,9 @@ def run_cycle(db, *, limit=25, dry_run=False):
             settings.organization_security_alerts_enabled and user and user.is_active
             and user.account_id and user.account and user.account.is_active and not user.account.is_deleted
             and user.user_role and user.user_role.is_system_role and not user.user_role.is_deleted
-            and user.user_role.account_id is None and user.user_role.name.lower() == "admin")
+            and user.user_role.account_id in (None, user.account_id)
+            and user.user_role.name.lower() == "admin"
+            and event.device_label == str(user.account_id))
         if not admin_allowed or not user or user.is_deleted or not user.is_email_verified or not label or event.created_at < cutoff:
             row.delivery_status = "skipped"
             skipped += 1
