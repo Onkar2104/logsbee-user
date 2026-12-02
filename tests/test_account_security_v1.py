@@ -520,19 +520,23 @@ def test_email_recovery_otp_does_not_create_session(db, monkeypatch):
     assert db.scalar(select(func.count()).select_from(UserSession)) == 0
 
 
-@pytest.mark.parametrize("pending,active,deleted,expected", [
-    (True, False, False, True),
-    (False, False, False, False),
-    (True, False, True, False),
-    (True, True, False, True),
+@pytest.mark.parametrize("pending,active,deleted,admin,expected", [
+    (True, False, False, True, True),
+    (True, False, False, False, False),
+    (False, False, False, True, False),
+    (True, False, True, True, False),
+    (True, True, False, False, True),
 ])
-def test_email_verification_organization_activation(db, monkeypatch, pending, active, deleted, expected):
+def test_email_verification_organization_activation(db, monkeypatch, pending, active, deleted, admin, expected):
     from models.account_model import Account
     from models.otp_verification_model import VerificationOTP
     from services.verification_service import VerificationService, utc_now
     from core.config import settings
     monkeypatch.setattr(settings, "otp_hash_secret", "synthetic-verification-test-only-secret")
     user = create_user(db)
+    from models.user_role_model import UserRole
+    if admin:
+        db.get(UserRole, user.user_role_id).name = "admin"
     account = Account(name="Synthetic organization", is_email_verified=True,
                       registration_pending=pending, is_active=active, is_deleted=deleted)
     db.add(account)
@@ -544,10 +548,20 @@ def test_email_verification_organization_activation(db, monkeypatch, pending, ac
         otp_hash=VerificationService._hash_otp(user.id, "email", "123456", "email_verification"),
         created_at=now, expires_at=now+timedelta(minutes=5), attempts=0))
     db.commit()
-    VerificationService.verify_otp(db, user.id, "email", "123456")
+    if expected:
+        VerificationService.verify_otp(db, user.id, "email", "123456")
+    else:
+        with pytest.raises(HTTPException) as exc:
+            VerificationService.verify_otp(db, user.id, "email", "123456")
+        assert exc.value.status_code == 403
+        db.rollback()
+    db.refresh(user)
+    assert user.is_email_verified is expected
+    record = db.scalar(select(VerificationOTP).where(VerificationOTP.user_id == user.id))
+    assert (record.consumed_at is not None) is expected
     db.refresh(account)
     assert account.is_active is expected
-    if pending and not active and not deleted:
+    if expected and pending and not active and not deleted:
         assert not account.registration_pending
 
 
