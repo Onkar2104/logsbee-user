@@ -22,12 +22,12 @@ jobs:
           persist-credentials: false
       - name: Scan Python dependency manifest
         run: |
-          python -m pip install pip-audit
+          python -m pip install pip-audit==2.10.1
           python -m pip_audit -r requirements.txt --disable-pip --no-deps
       - name: Static Python security analysis
         if: always()
         run: |
-          python -m pip install bandit
+          python -m pip install bandit==1.9.4
           python -m bandit -r . -x ./tests,./.venv,./venv -ll -ii
   secrets:
     runs-on: ubuntu-latest
@@ -38,4 +38,30 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Scan Git history with redacted findings
-        run: docker run --rm -v "$PWD:/repo:ro" zricethezav/gitleaks:v8.24.3 git /repo --redact=100 --no-banner
+        shell: bash
+        run: |
+          set -euo pipefail
+          report_dir="$(mktemp -d)"
+          trap 'rm -rf "$report_dir"' EXIT
+          status=0
+          docker run --rm -v "$PWD:/repo:ro" -v "$report_dir:/report" \
+            zricethezav/gitleaks:v8.24.3 git /repo --redact=100 --no-banner \
+            --report-format json --report-path /report/findings.json --exit-code 10 || status=$?
+          if [ "$status" -ne 0 ] && [ "$status" -ne 10 ]; then
+            echo "Secret scanner failed to execute."
+            exit "$status"
+          fi
+          python - "$report_dir/findings.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+          report = Path(sys.argv[1])
+          if not report.is_file():
+              raise SystemExit("Secret scanner report missing")
+          findings = json.loads(report.read_text()) or []
+          print(f"Potential credential leaks: {len(findings)}")
+          for item in findings:
+              print(json.dumps({key: item.get(key) for key in
+                  ("RuleID", "File", "StartLine", "Commit")}, ensure_ascii=True))
+          PY
+          exit "$status"
