@@ -1,4 +1,6 @@
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pydantic import EmailStr, SecretStr, Field
+from services.email_verification_recovery import recover_email
 from core.limiter import limiter
 from sqlalchemy.orm import Session
 from uuid import UUID
@@ -40,6 +42,23 @@ def verify_my_email(
         return VerificationController.send_email_otp(db, current_user.id)
     result = VerificationController.verify_email_otp(db, current_user.id, data.otp)
     return {**result, "is_email_verified": True}
+
+
+class EmailRecoveryRequest(OTPRequest):
+    email: EmailStr
+    password: SecretStr = Field(min_length=1, max_length=128)
+
+
+@router.post("/verification/recover")
+@limiter.limit("5/minute")
+def recover_verification(
+    request: Request,
+    response: Response,
+    data: EmailRecoveryRequest,
+    db: Session = Depends(get_db),
+):
+    response.headers["Cache-Control"] = "no-store"
+    return recover_email(db, data.email, data.password.get_secret_value(), data.otp)
 
 
 @router.post(
