@@ -1,6 +1,7 @@
 """Opt-in PostgreSQL tests using only a disposable local schema."""
 import os
 import uuid
+import time
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from datetime import timedelta
@@ -108,6 +109,23 @@ def test_suspension_commits_before_waiting_verification(engine):
             db.flush()
             future = pool.submit(attempt)
             assert started.wait(3)
+            # Observe a real PostgreSQL lock wait before releasing the row.
+            deadline = time.monotonic() + 3
+            waiting = False
+            with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as observer:
+                while time.monotonic() < deadline:
+                    waiting = observer.scalar(sa.text("""
+                        SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+                        WHERE datname = current_database()
+                          AND pid <> pg_backend_pid()
+                          AND wait_event_type = 'Lock'
+                          AND query ILIKE '%accounts%FOR UPDATE%'
+                          AND :blocker = ANY(pg_blocking_pids(pid)))
+                    """), {"blocker": db.scalar(sa.text("SELECT pg_backend_pid()"))})
+                    if waiting:
+                        break
+                    time.sleep(0.02)
+            assert waiting, "Verification did not reach the organization row lock"
             db.commit()
         assert future.result(timeout=15) == 403
     with Session(engine) as db:
