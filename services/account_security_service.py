@@ -36,6 +36,37 @@ def event(db, user_id, event_type, outcome="success", device=None, notify=False)
         db.add(SecurityOutbox(event_id=row.id, delivery_status="pending", attempts=0, next_attempt_at=now_utc()))
     return row
 
+def notify_organization_admins(db, user, event_type):
+    """Queue generic alerts only for current verified administrators."""
+    from core.config import settings
+    from models.user_role_model import UserRole
+    if not settings.organization_security_alerts_enabled or not user.account_id or not eligible(user):
+        return
+    if event_type not in {"repeated_login_failures", "refresh_reuse"}:
+        return
+    admins = db.scalars(select(User).join(UserRole, User.user_role_id == UserRole.id).where(
+        User.account_id == user.account_id, User.id != user.id,
+        User.is_active.is_(True), User.is_deleted.is_(False),
+        User.is_email_verified.is_(True), UserRole.is_system_role.is_(True),
+        UserRole.is_deleted.is_(False), func.lower(UserRole.name) == "admin",
+        UserRole.account_id.is_(None),
+    ).order_by(User.id)).all()
+    kind = "organization_" + event_type
+    for admin in admins:
+        # Serialize per organization/recipient on PostgreSQL without acquiring
+        # additional user row locks in the authentication transaction.
+        if db.get_bind().dialect.name == "postgresql":
+            from sqlalchemy import text
+            key = int.from_bytes(hashlib.sha256(
+                f"security-alert:{admin.id}:{kind}".encode()).digest()[:8], "big", signed=True)
+            db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+        recent = db.scalar(select(SecurityEvent.id).where(
+            SecurityEvent.user_id == admin.id, SecurityEvent.event_type == kind,
+            SecurityEvent.created_at >= now_utc() - timedelta(hours=1),
+        ).limit(1))
+        if recent is None:
+            event(db, admin.id, kind, "failed", notify=True)
+
 def record_failed_login(db, user_id):
     """Serialize per-user alerts; callers own commit and response."""
     user = lock_user(db, user_id)
@@ -59,6 +90,7 @@ def record_failed_login(db, user_id):
     ).limit(1))
     if previous is None:
         event(db, user.id, "repeated_login_failures", "failed", notify=True)
+        notify_organization_admins(db, user, "repeated_login_failures")
 
 def revoke_all(db, user, reason, notify=True):
     now = now_utc()
@@ -129,6 +161,7 @@ def rotate_refresh(db, secret):
         session.revoked_at = now
         session.revoked_reason = "refresh_reuse"
         event(db, user.id, "refresh_reuse", "failed", session.device_label, True)
+        notify_organization_admins(db, user, "refresh_reuse")
         db.commit()
         raise invalid_session()
     if token.expires_at <= now:
