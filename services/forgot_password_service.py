@@ -17,7 +17,7 @@ from repositories.password_history_repository import PasswordHistoryRepository
 from providers.email_provider import EmailProvider, email_configuration_issues, delivery_failure_reason
 from services.account_security_service import eligible, lock_user, revoke_all, now_utc
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("uvicorn.error").getChild(__name__)
 
 
 class ForgotPasswordService:
