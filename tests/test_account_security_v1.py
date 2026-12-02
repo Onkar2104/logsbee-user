@@ -174,3 +174,115 @@ def test_password_change_schema_validates_optional_otp():
     for invalid in ("12345", "1234567", "abcdef", "123456\n"):
         with pytest.raises(ValidationError):
             PasswordChange(**payload, otp=invalid)
+
+
+@pytest.fixture
+def recovery(db, monkeypatch):
+    from core.config import settings
+    from core.security import hash_password
+    from services import forgot_password_service as service
+    from datetime import datetime, timezone
+    monkeypatch.setattr(settings, "otp_hash_secret", "test-only-otp-secret-at-least-32-chars")
+    monkeypatch.setattr(settings, "otp_expiry_seconds", 120)
+    monkeypatch.setattr(settings, "otp_resend_cooldown_seconds", 17)
+    monkeypatch.setattr(settings, "otp_max_attempts", 2)
+    monkeypatch.setattr(settings, "otp_max_sends_per_hour", 3)
+    monkeypatch.setattr(service, "email_configuration_issues", lambda: [])
+    clock = [datetime.now(timezone.utc).replace(tzinfo=None)]
+    monkeypatch.setattr(service, "now_utc", lambda: clock[0])
+    user = create_user(db)
+    user.password_hash = hash_password("SampleCurrent2026!")
+    db.commit()
+    sent = []
+    monkeypatch.setattr(service.EmailProvider, "send_otp", lambda address, otp: sent.append(otp))
+    return service.ForgotPasswordService, user, sent, clock
+
+
+def test_recovery_configured_cooldown_quota_and_expiry(db, recovery):
+    from models.password_reset_otp_model import PasswordResetOTP
+    service, user, sent, clock = recovery
+    response = service.send_otp(db, user.email)
+    assert response["resend_cooldown_seconds"] == 17
+    assert response["expires_in_seconds"] == 120
+    assert response["max_attempts"] == 2
+    assert response == service.send_otp(db, "unknown@example.com")
+    assert response == service.send_otp(db, user.email)
+    assert len(sent) == 1
+    first = db.scalar(select(PasswordResetOTP))
+    assert first.otp_hash != sent[0]
+    assert first.expires_at - first.created_at == timedelta(seconds=120)
+    for _ in range(3):
+        clock[0] += timedelta(seconds=18)
+        service.send_otp(db, user.email)
+    assert len(sent) == 3
+    assert first.consumed_at is not None
+    clock[0] += timedelta(seconds=121)
+    with pytest.raises(HTTPException):
+        service.reset_password(db, user.email, sent[-1], "SampleNew2026!")
+    db.expire_all()
+    assert all(row.consumed_at is not None for row in db.scalars(select(PasswordResetOTP)))
+
+
+def test_recovery_max_attempts_consumes_code(db, recovery):
+    from models.password_reset_otp_model import PasswordResetOTP
+    service, user, sent, _ = recovery
+    service.send_otp(db, user.email)
+    wrong = "000000" if sent[0] != "000000" else "111111"
+    for _ in range(2):
+        with pytest.raises(HTTPException):
+            service.reset_password(db, user.email, wrong, "SampleNew2026!")
+    row = db.scalar(select(PasswordResetOTP))
+    assert row.attempts == 2 and row.consumed_at is not None
+    with pytest.raises(HTTPException):
+        service.reset_password(db, user.email, sent[0], "SampleNew2026!")
+
+
+def test_recovery_delivery_failure_safe_generic_response(db, recovery, monkeypatch, caplog):
+    from models.password_reset_otp_model import PasswordResetOTP
+    from services import forgot_password_service as module
+    service, user, sent, _ = recovery
+    def fail(address, otp):
+        sent.append(otp)
+        raise RuntimeError("private provider diagnostic " + otp)
+    monkeypatch.setattr(module.EmailProvider, "send_otp", fail)
+    response = service.send_otp(db, user.email)
+    assert response == service.send_otp(db, "unknown@example.com")
+    assert db.scalar(select(PasswordResetOTP)).consumed_at is not None
+    assert "OTP delivery failed" in caplog.text
+    assert "private provider diagnostic" not in caplog.text
+    assert user.email not in caplog.text
+    service.send_otp(db, user.email)
+    assert len(sent) == 1
+
+
+def test_recovery_configuration_error_independent_of_account(db, recovery, monkeypatch):
+    from services import forgot_password_service as module
+    service, user, _, _ = recovery
+    monkeypatch.setattr(module, "email_configuration_issues", lambda: ["EMAIL_PROVIDER"])
+    for email in (user.email, "unknown@example.com"):
+        with pytest.raises(HTTPException) as exc:
+            service.send_otp(db, email)
+        assert exc.value.status_code == 503
+
+
+def test_shared_otp_send_limit_and_cooldown(db, recovery, monkeypatch):
+    from services.verification_service import VerificationService
+    from services import verification_service as module
+    from models.otp_verification_model import VerificationOTP
+    _, user, sent, clock = recovery
+    monkeypatch.setattr(module, "utc_now", lambda: clock[0])
+    first = VerificationService.send_otp(db, user.id, "email", "password_change")
+    assert first["resend_cooldown_seconds"] == 17
+    row = db.scalar(select(VerificationOTP))
+    row.consumed_at = clock[0]
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        VerificationService.send_otp(db, user.id, "email", "password_change")
+    assert exc.value.status_code == 429
+    for _ in range(2):
+        clock[0] += timedelta(seconds=18)
+        VerificationService.send_otp(db, user.id, "email", "password_change")
+    clock[0] += timedelta(seconds=18)
+    with pytest.raises(HTTPException) as exc:
+        VerificationService.send_otp(db, user.id, "email", "password_change")
+    assert exc.value.status_code == 429 and len(sent) == 3

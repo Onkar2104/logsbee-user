@@ -14,6 +14,8 @@ class PasswordResetRepository:
             .where(PasswordResetOTP.user_id == user_id)
             .order_by(PasswordResetOTP.created_at.desc())
             .limit(1)
+            .execution_options(populate_existing=True)
+            .with_for_update()
         )
         return db.scalars(statement).first()
 

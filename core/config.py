@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -28,9 +29,10 @@ class Settings(BaseSettings):
     # whatsapp_otp_language: str = "en_US"
 
     otp_hash_secret: str = ""
-    otp_expiry_seconds: int = 300
-    otp_resend_cooldown_seconds: int = 60
-    otp_max_attempts: int = 5
+    otp_expiry_seconds: int = Field(default=300, gt=0)
+    otp_resend_cooldown_seconds: int = Field(default=60, gt=0)
+    otp_max_attempts: int = Field(default=5, gt=0)
+    otp_max_sends_per_hour: int = Field(default=5, gt=0)
 
     jwt_secret_key: str
     jwt_algorithm: str = "HS256"

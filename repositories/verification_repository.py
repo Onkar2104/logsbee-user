@@ -44,6 +44,8 @@ class VerificationRepository:
             )
             .order_by(VerificationOTP.created_at.desc())
             .limit(1)
+            .execution_options(populate_existing=True)
+            .with_for_update()
         )
 
     @staticmethod

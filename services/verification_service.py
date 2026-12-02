@@ -8,12 +8,14 @@ from datetime import datetime, timedelta, timezone
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from core.config import settings
 
 from models.otp_verification_model import VerificationOTP
 
-from providers.email_provider import EmailProvider
+from providers.email_provider import EmailProvider, delivery_failure_reason
+from services.account_security_service import lock_user
 
 # from providers.whatsapp_provider import WhatsAppProvider
 
@@ -115,12 +117,10 @@ class VerificationService:
             purpose,
         )
 
-        user = VerificationService._get_user(
-            db,
-            user_id,
-        )
+        user = lock_user(db, user_id)
+        if user is None or user.is_deleted:
+            raise HTTPException(404, "User not found")
 
-    
         if channel == "email":
 
             if purpose == "account_email_verification":
@@ -195,7 +195,7 @@ class VerificationService:
             purpose,
         )
 
-        if latest is not None and latest.consumed_at is None:
+        if latest is not None:
 
             cooldown_end = latest.created_at + timedelta(
                 seconds=settings.otp_resend_cooldown_seconds
@@ -205,9 +205,19 @@ class VerificationService:
                 raise HTTPException(
                     status_code=429,
                     detail="Please wait before requesting another OTP",
+                    headers={"Retry-After": str(max(1, int((cooldown_end-now).total_seconds())+1))},
                 )
 
     
+        recent = db.scalars(select(VerificationOTP.id).where(
+            VerificationOTP.user_id == user_id,
+            VerificationOTP.channel == channel,
+            VerificationOTP.purpose == purpose,
+            VerificationOTP.created_at >= now - timedelta(hours=1),
+        ).limit(settings.otp_max_sends_per_hour).with_for_update()).all()
+        if len(recent) >= settings.otp_max_sends_per_hour:
+            raise HTTPException(429, "Too many verification code requests. Try again later")
+
         otp = f"{secrets.randbelow(1_000_000):06d}"
 
         record = VerificationOTP(
@@ -267,15 +277,11 @@ class VerificationService:
             #         otp,
             #     )
 
-        except Exception:
-            # Keep OTPs and credentials out of logs while preserving the
-            # provider traceback (for example Mailjet HTTP 401/403 errors).
-            logger.exception(
-                "OTP delivery failed: user_id=%s channel=%s purpose=%s provider=%s",
-                user_id,
-                channel,
-                purpose,
-                settings.email_provider if channel == "email" else channel,
+        except Exception as exc:
+            logger.error(
+                "OTP delivery failed: channel=%s purpose=%s provider=%s reason=%s",
+                channel, purpose, settings.email_provider if channel == "email" else channel,
+                delivery_failure_reason(exc),
             )
 
             try:
@@ -300,13 +306,18 @@ class VerificationService:
         if purpose == "login_2fa":
 
             return {
+                "resend_cooldown_seconds": settings.otp_resend_cooldown_seconds,
+                "expires_in_seconds": settings.otp_expiry_seconds,
                 "requires_2fa": True,
                 "challenge_id": str(record.id),
                 "message": f"OTP sent to your registered {channel} address",
             }
 
         return {
-            "message": f"Verification code sent via {channel}"
+            "message": f"Verification code sent via {channel}",
+            "resend_cooldown_seconds": settings.otp_resend_cooldown_seconds,
+            "expires_in_seconds": settings.otp_expiry_seconds,
+            "max_attempts": settings.otp_max_attempts
         }
 
 
