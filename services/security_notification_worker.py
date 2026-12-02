@@ -7,6 +7,7 @@ from core.config import settings
 from core.database import SessionLocal
 from models.security_model import SecurityEvent, SecurityOutbox, UserSession, SessionRefreshToken
 from models.user_model import User
+from models import register_all
 from services.account_security_service import now_utc
 from providers.email_provider import EmailProvider
 

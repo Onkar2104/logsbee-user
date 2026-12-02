@@ -5,6 +5,7 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import select, func
 
 from core.config import settings
 from core.security import hash_password, verify_password
@@ -55,6 +56,9 @@ class ForgotPasswordService:
         ).total_seconds() < settings.otp_resend_cooldown_seconds:
             return generic_response
 
+        count = db.scalar(select(func.count()).select_from(PasswordResetOTP).where(PasswordResetOTP.user_id==user.id,PasswordResetOTP.created_at>=now-timedelta(hours=1)))
+        if count >= 5:
+            return generic_response
         otp = f"{secrets.randbelow(1_000_000):06d}"
 
         record = PasswordResetOTP(

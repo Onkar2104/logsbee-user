@@ -1,9 +1,10 @@
+from core.password_policy import validate_new_password
 import secrets
 import uuid
 from typing import Literal
 from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field, SecretStr, field_validator
 from sqlalchemy import select, func, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -30,6 +31,7 @@ class Accept(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     otp: str = Field(pattern=r"^[0-9]{6}$")
     password: SecretStr = Field(min_length=8, max_length=128)
+    _validate_password = field_validator('password')(validate_new_password)
 
 def now():
     return datetime.now(timezone.utc).replace(tzinfo=None)

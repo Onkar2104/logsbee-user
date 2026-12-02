@@ -1,5 +1,7 @@
 """Same-origin browser flow. Refresh secrets never appear in JSON responses."""
 from urllib.parse import urlsplit
+from uuid import UUID
+from pydantic import BaseModel
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -13,6 +15,9 @@ from services.account_security_service import create_session, rotate_refresh, to
 
 router = APIRouter(prefix="/api/auth/session", tags=["Browser sessions"])
 COOKIE = "docsbee_refresh"
+
+class LogoutRequest(BaseModel):
+    expected_session_id: UUID | None = None
 
 def check_origin(request):
     if not settings.security_browser_sessions_enabled:
@@ -59,12 +64,14 @@ def browser_refresh(request: Request, response: Response, db: Session = Depends(
 
 @router.post("/logout")
 @limiter.limit("15/minute")
-def browser_logout(request: Request, response: Response, db: Session = Depends(get_db)):
+def browser_logout(request: Request, response: Response, data: LogoutRequest, db: Session = Depends(get_db)):
     check_origin(request)
     secret = request.cookies.get(COOKIE)
     if secret and len(secret) <= 200:
         token = db.scalar(select(SessionRefreshToken).where(SessionRefreshToken.token_hash == token_digest(secret)))
         row = db.get(UserSession, token.session_id) if token else None
+        if row and data.expected_session_id and row.id != data.expected_session_id:
+            raise HTTPException(409, 'This browser session has changed in another tab')
         if row:
             user = lock_user(db, row.user_id)
             row = db.scalar(select(UserSession).where(UserSession.id == row.id).execution_options(populate_existing=True).with_for_update())

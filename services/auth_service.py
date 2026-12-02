@@ -160,8 +160,10 @@ class LoginService:
 
         if issue_tokens:
             return issue_tokens(user, expected_version)
-        if user.session_version != expected_version:
+        user = lock_user(db, user.id)
+        if not user or user.session_version != expected_version:
             raise HTTPException(401, 'Login verification is no longer valid')
+        LoginService._check_account_active(user)
         tokens = LoginService._generate_tokens(user)
         event(db, user.id, 'login_success')
         db.commit()
