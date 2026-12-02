@@ -23,6 +23,8 @@ class LoginService:
     def _check_account_active(user):
         if not user.is_active or user.is_deleted:
             raise HTTPException(403, 'Employee account is inactive.')
+        if not user.is_email_verified:
+            raise HTTPException(403, 'Verify your email before signing in.')
         if user.account_id is not None:
             account = user.account
             if account is None or not account.is_active or account.is_deleted:
