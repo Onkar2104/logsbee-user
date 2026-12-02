@@ -30,6 +30,8 @@ from routers.product_router import router as product_router
 from routers.verification_router import router as verification_router
 from routers.forgot_password_router import router as forgot_password_router
 from routers.auth_router import router as auth_router
+from routers.browser_session_router import router as browser_session_router
+from routers.security_router import router as security_router
 from core.role_seed import seed_roles
 from core.permission_catalogue import seed_permissions
 from core.limiter import limiter
@@ -58,6 +60,7 @@ seed_permissions()
 app.include_router(account_router)
 app.include_router(role_router)
 app.include_router(product_router)
+app.include_router(security_router)
 app.include_router(user_router)
 app.include_router(internal_reminder_router)
 # Register the static invitation paths before /employees/{employee_id}.
@@ -67,6 +70,7 @@ app.include_router(employee_router)
 app.include_router(verification_router)
 app.include_router(forgot_password_router)
 app.include_router(auth_router)
+app.include_router(browser_session_router)
 
 
 @app.get("/health")

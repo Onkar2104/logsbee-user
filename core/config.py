@@ -40,6 +40,8 @@ class Settings(BaseSettings):
     # Enable only after same-site browser cookie deployment is verified.
     security_browser_sessions_enabled: bool = False
     security_cookie_secure: bool = True
+    security_cookie_path: str = "/identity-api/auth/session"
+    security_legacy_tokens_enabled: bool = True
     security_allowed_origins: str = ""
     security_activity_retention_days: int = 90
 

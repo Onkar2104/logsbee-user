@@ -5,6 +5,7 @@ from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from sqlalchemy.orm import Session
 
 from core.database import get_db
+from core.config import settings
 from core.security import decode_token
 from repositories.user_repository import UserRepository
 from services.account_security_service import validate_session
@@ -50,4 +51,6 @@ def get_current_user(
 
     if payload.get('sid') is not None:
         validate_session(db, user, payload['sid'])
+    elif not settings.security_legacy_tokens_enabled:
+        raise HTTPException(401, 'Sign in again to establish a managed session')
     return user

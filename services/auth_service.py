@@ -89,7 +89,7 @@ class LoginService:
         LoginService._check_password_expiry(user)
 
         # Check whether 2FA is enabled.
-        if get_or_create_user_settings(db, user.id).two_factor_enabled:
+        if get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled:
 
             return VerificationService.send_otp(
                 db=db,
@@ -99,7 +99,12 @@ class LoginService:
             )
 
         # 2FA disabled: Generate tokens immediately.
-        return issue_tokens(user, user.session_version) if issue_tokens else LoginService._generate_tokens(user)
+        if issue_tokens:
+            return issue_tokens(user, user.session_version)
+        tokens = LoginService._generate_tokens(user)
+        event(db, user.id, 'login_success')
+        db.commit()
+        return tokens
 
     @staticmethod
     def verify_login_otp(
@@ -141,7 +146,7 @@ class LoginService:
 
         if (
             user.is_deleted
-            or not get_or_create_user_settings(db, user.id).two_factor_enabled
+            or not get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled
             or not user.is_email_verified
         ):
 
@@ -157,7 +162,10 @@ class LoginService:
             return issue_tokens(user, expected_version)
         if user.session_version != expected_version:
             raise HTTPException(401, 'Login verification is no longer valid')
-        return LoginService._generate_tokens(user)
+        tokens = LoginService._generate_tokens(user)
+        event(db, user.id, 'login_success')
+        db.commit()
+        return tokens
 
     @staticmethod
     def refresh_access_token(

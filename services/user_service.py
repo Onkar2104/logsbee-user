@@ -167,7 +167,10 @@ class UserService:
 
     @staticmethod
     def change_password(db: Session, request, current_user):
+        expected = current_user.session_version
         user = lock_user(db, current_user.id)
+        if user and user.session_version != expected:
+            raise HTTPException(401, 'Sign in again')
         if not user or user.is_deleted or not user.is_active:
             raise HTTPException(status_code=404, detail="User not found")
 
@@ -185,7 +188,7 @@ class UserService:
             if verify_password(new_password, record.password_hash):
                 raise HTTPException(status_code=400, detail="You cannot reuse any of your last 5 passwords")
 
-        if get_or_create_user_settings(db, user.id).two_factor_enabled:
+        if get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled:
             consume_code(db, user, 'password_change', request.otp)
         now = datetime.now(timezone.utc)
         try:
