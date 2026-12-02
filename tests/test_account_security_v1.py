@@ -286,3 +286,37 @@ def test_shared_otp_send_limit_and_cooldown(db, recovery, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         VerificationService.send_otp(db, user.id, "email", "password_change")
     assert exc.value.status_code == 429 and len(sent) == 3
+
+
+def test_unverified_email_blocks_session_creation_and_existing_session(db):
+    from services.account_security_service import create_session, rotate_refresh, validate_session
+    from core.security import decode_token
+    user = create_user(db)
+    access, secret, _ = create_session(db, user.id, 0, "")
+    sid = decode_token(access, "access")["sid"]
+    user.is_email_verified = False
+    db.commit()
+    for action in (
+        lambda: create_session(db, user.id, 0, ""),
+        lambda: rotate_refresh(db, secret),
+        lambda: validate_session(db, user, sid),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            action()
+        assert exc.value.status_code == 401
+
+
+def test_unverified_email_blocks_login_and_legacy_refresh(db, monkeypatch):
+    from services.auth_service import LoginService
+    from services import auth_service
+    from core.security import create_refresh_token
+    user = create_user(db)
+    user.is_email_verified = False
+    db.commit()
+    monkeypatch.setattr(auth_service, "verify_password", lambda *args: True)
+    with pytest.raises(HTTPException) as exc:
+        LoginService.login(db, user.email, "synthetic")
+    assert exc.value.status_code == 403
+    with pytest.raises(HTTPException) as exc:
+        LoginService.refresh_access_token(db, create_refresh_token(str(user.id), 0))
+    assert exc.value.status_code == 403
