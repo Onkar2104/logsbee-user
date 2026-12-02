@@ -4,7 +4,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
-from sqlalchemy import select, update
+from sqlalchemy import select, update, func
 from models.security_model import UserSession, SessionRefreshToken, SecurityEvent, SecurityOutbox, SecurityPreference
 from models.user_model import User
 from models.otp_verification_model import VerificationOTP
@@ -35,6 +35,30 @@ def event(db, user_id, event_type, outcome="success", device=None, notify=False)
     if notify:
         db.add(SecurityOutbox(event_id=row.id, delivery_status="pending", attempts=0, next_attempt_at=now_utc()))
     return row
+
+def record_failed_login(db, user_id):
+    """Serialize per-user alerts; callers own commit and response."""
+    user = lock_user(db, user_id)
+    if user is None or user.is_deleted:
+        return
+    event(db, user.id, "login_failed", "failed")
+    if not eligible(user):
+        return
+    now = now_utc()
+    recent = db.scalar(select(func.count(SecurityEvent.id)).where(
+        SecurityEvent.user_id == user.id,
+        SecurityEvent.event_type == "login_failed",
+        SecurityEvent.created_at >= now - timedelta(minutes=15),
+    ))
+    if recent < 5:
+        return
+    previous = db.scalar(select(SecurityEvent.id).where(
+        SecurityEvent.user_id == user.id,
+        SecurityEvent.event_type == "repeated_login_failures",
+        SecurityEvent.created_at >= now - timedelta(hours=1),
+    ).limit(1))
+    if previous is None:
+        event(db, user.id, "repeated_login_failures", "failed", notify=True)
 
 def revoke_all(db, user, reason, notify=True):
     now = now_utc()
