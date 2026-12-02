@@ -36,3 +36,22 @@ def reminder_admins(account_id: UUID | None = None, db: Session = Depends(get_db
         query = query.where(Account.account_id == account_id)
     return {"items": [{"account_id": str(a), "user_id": str(u), "organization": n}
                       for a, u, n in db.execute(query)]}
+
+
+@router.get("/security-admins", dependencies=[Depends(require_service)])
+def security_admins(account_id: UUID, db: Session = Depends(get_db)):
+    """Explicit tenant lookup; never return recipients from another account."""
+    if not settings.organization_security_alerts_enabled:
+        raise HTTPException(503, "Organization security alerts disabled.")
+    query = select(Account.account_id, User.id, User.email).join(
+        User, User.account_id == Account.account_id
+    ).join(UserRole, UserRole.id == User.user_role_id).where(
+        Account.account_id == account_id,
+        Account.is_active.is_(True), Account.is_deleted.is_(False),
+        User.is_active.is_(True), User.is_deleted.is_(False),
+        User.is_email_verified.is_(True), UserRole.is_system_role.is_(True),
+        UserRole.is_deleted.is_(False), func.lower(UserRole.name) == "admin",
+        or_(UserRole.account_id.is_(None), UserRole.account_id == Account.account_id),
+    ).order_by(User.id)
+    return {"items": [{"account_id": str(a), "user_id": str(u), "email": e}
+                      for a, u, e in db.execute(query)]}
