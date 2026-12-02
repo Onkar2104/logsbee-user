@@ -13,6 +13,9 @@ from sqlalchemy import select
 from core.config import settings
 
 from models.otp_verification_model import VerificationOTP
+from models.account_model import Account
+from models.user_model import User
+from models.user_role_model import UserRole
 
 from providers.email_provider import EmailProvider, delivery_failure_reason
 from services.account_security_service import lock_user
@@ -104,6 +107,25 @@ class VerificationService:
   
 
     @staticmethod
+    def _lock_registration_account(db, user, purpose):
+        if purpose not in {"email_verification", "account_email_verification"} or user.account_id is None:
+            return None
+        account = db.scalar(select(Account).where(Account.account_id == user.account_id)
+                            .execution_options(populate_existing=True).with_for_update())
+        if account is None or account.is_deleted or not user.is_active:
+            raise HTTPException(403, "Organization or user unavailable")
+        if not account.is_active:
+            if not account.registration_pending:
+                raise HTTPException(403, "Organization unavailable")
+            role = db.get(UserRole, user.user_role_id, populate_existing=True)
+            initial = db.scalar(select(User.id).where(User.account_id == account.account_id,
+                User.created_by.is_(None)).order_by(User.created_at, User.id).limit(1))
+            if (initial != user.id or role is None or role.is_deleted or not role.is_system_role
+                or role.name.lower() != "admin" or role.account_id not in (None, account.account_id)):
+                raise HTTPException(403, "Initial administrator verification required")
+        return account
+
+    @staticmethod
     def send_otp(
         db: Session,
         user_id: uuid.UUID,
@@ -120,6 +142,7 @@ class VerificationService:
         user = lock_user(db, user_id)
         if user is None or user.is_deleted:
             raise HTTPException(404, "User not found")
+        VerificationService._lock_registration_account(db, user, purpose)
 
         if channel == "email":
 
@@ -341,6 +364,7 @@ class VerificationService:
         user = lock_user(db, user_id)
         if user is None or user.is_deleted:
             raise HTTPException(404, "User not found")
+        VerificationService._lock_registration_account(db, user, purpose)
 
   
         if purpose == "account_email_verification":
