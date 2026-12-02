@@ -16,14 +16,14 @@ logger = logging.getLogger(__name__)
 #             raise RuntimeError("Gmail SMTP is not configured")
 
 #         message = EmailMessage()
-#         message["Subject"] = "Verify your Logsbee email"
+#         message["Subject"] = "Verify your DocsBee email"
 #         message["From"] = settings.gmail_address
 #         message["To"] = to_email
 
 #         message.set_content(
 #             f"""Hello,
 
-# Your Logsbee email verification code is: {otp}
+# Your DocsBee email verification code is: {otp}
 
 # This code expires in 5 minutes.
 # Do not share this code with anyone.
@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 # If you did not request this code, you can ignore this email.
 
 # Regards,
-# Logsbee Team
+# DocsBee Team
 # """
 #         )
 
@@ -66,6 +66,7 @@ logger = logging.getLogger(__name__)
 import smtplib
 import requests
 from email.message import EmailMessage
+from email.headerregistry import Address
 
 from core.config import settings
 
@@ -107,17 +108,17 @@ class EmailProvider:
                 {
                     "From": {
                         "Email": settings.mailjet_sender_email,
-                        "Name": "Logsbee Team",
+                        "Name": f"{settings.email_brand_name} Team",
                     },
                     "To": [
                         {
                             "Email": to_email,
                         }
                     ],
-                    "Subject": "Verify your Logsbee email",
+                    "Subject": f"Your {settings.email_brand_name} verification code",
                     "TextPart": f"""Hello,
 
-Your Logsbee email verification code is: {otp}
+Your {settings.email_brand_name} verification code is: {otp}
 
 This code expires in 5 minutes.
 Do not share this code with anyone.
@@ -125,7 +126,7 @@ Do not share this code with anyone.
 If you did not request this code, you can ignore this email.
 
 Regards,
-Logsbee Team
+{settings.email_brand_name} Team
 """,
                 }
             ]
@@ -168,14 +169,14 @@ Logsbee Team
             raise RuntimeError("Gmail SMTP is not configured")
 
         message = EmailMessage()
-        message["Subject"] = "Verify your Logsbee email"
-        message["From"] = settings.gmail_address
+        message["Subject"] = f"Your {settings.email_brand_name} verification code"
+        message["From"] = Address(display_name=f"{settings.email_brand_name} Team", addr_spec=settings.gmail_address.strip())
         message["To"] = to_email
 
         message.set_content(
             f"""Hello,
 
-Your Logsbee email verification code is: {otp}
+Your {settings.email_brand_name} verification code is: {otp}
 
 This code expires in 5 minutes.
 Do not share this code with anyone.
@@ -183,7 +184,7 @@ Do not share this code with anyone.
 If you did not request this code, you can ignore this email.
 
 Regards,
-Logsbee Team
+{settings.email_brand_name} Team
 """
         )
 
