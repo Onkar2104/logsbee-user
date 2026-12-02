@@ -1,8 +1,9 @@
+from core.password_policy import validate_new_password
 import uuid
 from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 
 class UserCreate(BaseModel):
@@ -10,6 +11,7 @@ class UserCreate(BaseModel):
     last_name: str = Field(min_length=1, max_length=100)
     email: str = Field(min_length=3, max_length=255)
     password: SecretStr = Field(min_length=8, max_length=128)
+    _validate_password = field_validator('password')(validate_new_password)
     contact: Optional[str] = Field(default=None, max_length=20)
     country: Optional[str] = None
     state: Optional[str] = None
@@ -61,3 +63,6 @@ class UserResponse(BaseModel):
 class PasswordChange(BaseModel):
     current_password: SecretStr
     new_password: SecretStr = Field(min_length=8, max_length=128)
+    _validate_new = field_validator('new_password')(validate_new_password)
+    confirm_password: SecretStr | None = Field(default=None, min_length=8, max_length=128)
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{6}$")

@@ -1,4 +1,5 @@
-from pydantic import BaseModel, EmailStr, Field, SecretStr, model_validator
+from core.password_policy import validate_new_password
+from pydantic import BaseModel, EmailStr, Field, SecretStr, model_validator, field_validator
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -8,8 +9,9 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
     otp: str = Field(pattern=r"^[0-9]{6}$")
-    new_password: SecretStr
-    confirm_password: SecretStr
+    new_password: SecretStr = Field(min_length=8, max_length=128)
+    _validate_new = field_validator('new_password')(validate_new_password)
+    confirm_password: SecretStr = Field(min_length=8, max_length=128)
 
     @model_validator(mode="after")
     def check_passwords_match(self):

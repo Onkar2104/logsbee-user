@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
+from core.limiter import limiter
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -17,7 +18,9 @@ router = APIRouter(
 
 
 @router.post("/send-otp")
+@limiter.limit("5/minute")
 def send_otp(
+    request: Request,
     data: ForgotPasswordRequest,
     db: Session = Depends(get_db),
 ):
@@ -28,7 +31,9 @@ def send_otp(
 
 
 @router.post("/reset")
+@limiter.limit("5/minute")
 def reset_password(
+    request: Request,
     data: ResetPasswordRequest,
     db: Session = Depends(get_db),
 ):

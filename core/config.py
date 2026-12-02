@@ -1,3 +1,4 @@
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
@@ -28,14 +29,24 @@ class Settings(BaseSettings):
     # whatsapp_otp_language: str = "en_US"
 
     otp_hash_secret: str = ""
-    otp_expiry_seconds: int = 300
-    otp_resend_cooldown_seconds: int = 60
-    otp_max_attempts: int = 5
+    otp_expiry_seconds: int = Field(default=300, gt=0)
+    otp_resend_cooldown_seconds: int = Field(default=60, gt=0)
+    otp_max_attempts: int = Field(default=5, gt=0)
+    otp_max_sends_per_hour: int = Field(default=5, gt=0)
 
     jwt_secret_key: str
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
+
+    # Enable only after same-site browser cookie deployment is verified.
+    security_browser_sessions_enabled: bool = False
+    security_cookie_secure: bool = True
+    security_cookie_path: str = "/identity-api/auth/session"
+    security_legacy_tokens_enabled: bool = True
+    security_allowed_origins: str = ""
+    security_activity_retention_days: int = Field(default=90, gt=0)
+    security_notification_worker_enabled: bool = False
 
     # Comma-separated browser origins allowed to call this API.
     cors_origins: str = ""

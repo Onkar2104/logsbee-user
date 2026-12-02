@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Request, HTTPException
+from core.config import settings
 from sqlalchemy.orm import Session
 
 from core.database import get_db
@@ -31,6 +32,8 @@ def login(
     db: Session = Depends(get_db),
 ):
 
+    if not settings.security_legacy_tokens_enabled:
+        raise HTTPException(409, 'Use the managed browser authentication flow')
     return LoginController.login(
         db,
         credentials,
@@ -48,6 +51,8 @@ def verify_login_otp(
     db: Session = Depends(get_db),
 ):
 
+    if not settings.security_legacy_tokens_enabled:
+        raise HTTPException(409, 'Use the managed browser authentication flow')
     return LoginController.verify_login_otp(
         db,
         credentials,
@@ -60,6 +65,8 @@ def refresh_token(
     db: Session = Depends(get_db),
 ):
 
+    if not settings.security_legacy_tokens_enabled:
+        raise HTTPException(409, 'Use the managed browser authentication flow')
     return LoginController.refresh_token(
         db=db,
         refresh_token=request.refresh_token,

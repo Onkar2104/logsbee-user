@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, Request
+from core.limiter import limiter
 from sqlalchemy.orm import Session
 from uuid import UUID
 
@@ -9,8 +10,6 @@ from schemas.verification_schema import (
 )
 from controllers.verification_controller import VerificationController
 from core.auth_dependencies import get_current_user
-from services.verification_service import VerificationService
-from services.user_settings_service import get_or_create_user_settings
 
 router = APIRouter(
     prefix="/api/users",
@@ -24,15 +23,23 @@ def manage_two_factor_email(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    """Enroll or verify email-based 2FA for the authenticated user only."""
-    if request.otp is None:
-        return VerificationService.send_otp(
-            db, current_user.id, "email", purpose="two_factor_activation"
-        )
-    return VerificationService.verify_otp(
-        db, current_user.id, "email", request.otp,
-        purpose="two_factor_activation",
-    )
+    raise HTTPException(409, "Use the password-confirmed security settings flow.")
+
+
+@router.post("/me/verification/email")
+@limiter.limit("5/minute")
+def verify_my_email(
+    request: Request,
+    data: OTPRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    if current_user.is_email_verified:
+        return {"message": "Already verified", "is_email_verified": True}
+    if data.otp is None:
+        return VerificationController.send_email_otp(db, current_user.id)
+    result = VerificationController.verify_email_otp(db, current_user.id, data.otp)
+    return {**result, "is_email_verified": True}
 
 
 @router.post(
@@ -78,6 +85,4 @@ def disable_two_factor(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    get_or_create_user_settings(db, current_user.id).two_factor_enabled = False
-    db.commit()
-    return {"message": "Two-factor authentication disabled"}
+    raise HTTPException(409, "Use the password-confirmed security settings flow.")

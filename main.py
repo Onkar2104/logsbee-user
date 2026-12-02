@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
@@ -18,6 +20,7 @@ from models.otp_verification_model import VerificationOTP
 from models.password_reset_otp_model import PasswordResetOTP
 from models.password_history_model import PasswordHistory
 from models.user_settings_model import UserSettings
+import models.security_model
 
 from routers.internal_reminder_router import router as internal_reminder_router
 from routers.user_router import router as user_router
@@ -29,6 +32,8 @@ from routers.product_router import router as product_router
 from routers.verification_router import router as verification_router
 from routers.forgot_password_router import router as forgot_password_router
 from routers.auth_router import router as auth_router
+from routers.browser_session_router import router as browser_session_router
+from routers.security_router import router as security_router
 from core.role_seed import seed_roles
 from core.permission_catalogue import seed_permissions
 from core.limiter import limiter
@@ -48,6 +53,17 @@ cors_origins = [
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request: Request, exc: RequestValidationError):
+    # Retain standard 422 error locations/messages, never echo submitted secrets
+    # (including validation failures involving a complete request body).
+    detail = [{"type": err.get("type", "validation_error"),
+               "loc": list(err.get("loc", ())),
+               "msg": err.get("msg", "Invalid input")}
+              for err in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
+
 # For a new database this creates the schema. Existing databases require
 # explicit migrations; create_all does not alter existing table definitions.
 Base.metadata.create_all(bind=engine)
@@ -57,6 +73,7 @@ seed_permissions()
 app.include_router(account_router)
 app.include_router(role_router)
 app.include_router(product_router)
+app.include_router(security_router)
 app.include_router(user_router)
 app.include_router(internal_reminder_router)
 # Register the static invitation paths before /employees/{employee_id}.
@@ -66,6 +83,7 @@ app.include_router(employee_router)
 app.include_router(verification_router)
 app.include_router(forgot_password_router)
 app.include_router(auth_router)
+app.include_router(browser_session_router)
 
 
 @app.get("/health")

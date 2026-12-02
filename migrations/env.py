@@ -15,6 +15,7 @@ import models.password_history_model
 import models.user_settings_model
 import models.employee_invitation_model
 import models.employee_audit_model
+import models.security_model
 
 def include_object(obj, name, type_, reflected, compare_to):
     # Keep the existing MySQL-only legacy unique contact index. Do not

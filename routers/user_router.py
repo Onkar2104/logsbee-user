@@ -1,7 +1,8 @@
 import uuid
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, Depends, Query, Request, status
+from core.limiter import limiter
 from sqlalchemy.orm import Session
 
 from core.auth_dependencies import get_current_user
@@ -175,9 +176,11 @@ def delete_user(
 
 
 @router.post("/change-password")
+@limiter.limit("5/minute")
 def change_password(
-    request: PasswordChange,
+    request: Request,
+    data: PasswordChange,
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
 ):
-    return UserController.change_password(db, request, current_user)
+    return UserController.change_password(db, data, current_user)

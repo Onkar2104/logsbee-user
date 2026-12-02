@@ -1,4 +1,3 @@
-from datetime import datetime, timezone
 import uuid
 
 from fastapi import HTTPException, status
@@ -15,6 +14,7 @@ from repositories.user_repository import UserRepository
 from repositories.verification_repository import VerificationRepository
 from services.user_settings_service import get_or_create_user_settings
 from services.verification_service import VerificationService
+from services.account_security_service import event, lock_user
 
 
 class LoginService:
@@ -33,22 +33,8 @@ class LoginService:
 
     @staticmethod
     def _check_password_expiry(user):
-
-        if user.password_expires_at is not None:
-
-            expiry = user.password_expires_at
-
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(
-                    tzinfo=timezone.utc
-                )
-
-            if expiry <= datetime.now(timezone.utc):
-
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="Your password has expired. Please reset your password.",
-                )
+        # No routine expiry; password hashes are unchanged.
+        return None
 
     @staticmethod
     def _generate_tokens(user):
@@ -69,11 +55,12 @@ class LoginService:
         db: Session,
         email: str,
         password: str,
+        issue_tokens=None,
     ):
 
         user = UserRepository.get_by_email(
             db,
-            email,
+            email.strip().lower(),
         )
 
         if (
@@ -85,17 +72,24 @@ class LoginService:
             )
         ):
 
+            if user and not user.is_deleted:
+                event(db, user.id, "login_failed", "failed")
+                db.commit()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password",
                 headers={"WWW-Authenticate": "Bearer"},
             )
 
+        expected_hash = user.password_hash
+        user = lock_user(db, user.id)
+        if not user or user.password_hash != expected_hash:
+            raise HTTPException(401, 'Invalid email or password')
         LoginService._check_account_active(user)
         LoginService._check_password_expiry(user)
 
         # Check whether 2FA is enabled.
-        if get_or_create_user_settings(db, user.id).two_factor_enabled:
+        if get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled:
 
             return VerificationService.send_otp(
                 db=db,
@@ -105,16 +99,29 @@ class LoginService:
             )
 
         # 2FA disabled: Generate tokens immediately.
-        return LoginService._generate_tokens(user)
+        if issue_tokens:
+            return issue_tokens(user, user.session_version)
+        tokens = LoginService._generate_tokens(user)
+        event(db, user.id, 'login_success')
+        db.commit()
+        return tokens
 
     @staticmethod
     def verify_login_otp(
         db: Session,
         challenge_id: uuid.UUID,
         otp: str,
+        issue_tokens=None,
     ):
 
-        # Retrieve challenge owner from the database.
+        from models.otp_verification_model import VerificationOTP
+        initial = db.get(VerificationOTP, challenge_id)
+        if initial is None:
+            raise HTTPException(400, 'Invalid or expired login challenge')
+        owner = lock_user(db, initial.user_id)
+        if owner is None:
+            raise HTTPException(400, 'Invalid or expired login challenge')
+        expected_version = owner.session_version
         record = VerificationRepository.get_by_id(
             db=db,
             challenge_id=challenge_id,
@@ -139,7 +146,7 @@ class LoginService:
 
         if (
             user.is_deleted
-            or not get_or_create_user_settings(db, user.id).two_factor_enabled
+            or not get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled
             or not user.is_email_verified
         ):
 
@@ -151,7 +158,16 @@ class LoginService:
         LoginService._check_account_active(user)
         LoginService._check_password_expiry(user)
 
-        return LoginService._generate_tokens(user)
+        if issue_tokens:
+            return issue_tokens(user, expected_version)
+        user = lock_user(db, user.id)
+        if not user or user.session_version != expected_version:
+            raise HTTPException(401, 'Login verification is no longer valid')
+        LoginService._check_account_active(user)
+        tokens = LoginService._generate_tokens(user)
+        event(db, user.id, 'login_success')
+        db.commit()
+        return tokens
 
     @staticmethod
     def refresh_access_token(

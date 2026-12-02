@@ -218,3 +218,8 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Private production dotenv files
+.env.*
+!.env.example
+!.env.production.example

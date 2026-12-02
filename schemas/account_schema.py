@@ -1,3 +1,4 @@
+from core.password_policy import validate_new_password
 import re
 import uuid
 from typing import Optional
@@ -10,6 +11,7 @@ class AccountAdminCreate(BaseModel):
     last_name: str = Field(min_length=1, max_length=100)
     email: str = Field(min_length=3, max_length=255)
     password: SecretStr = Field(min_length=8, max_length=128)
+    _validate_password = field_validator('password')(validate_new_password)
     contact: Optional[str] = Field(default=None, max_length=20)
 
 

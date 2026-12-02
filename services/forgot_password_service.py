@@ -1,11 +1,12 @@
 import hashlib
 import hmac
 import secrets
-from datetime import datetime, timedelta
+import logging
+from datetime import timedelta
 
-from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
+from sqlalchemy import select
 
 from core.config import settings
 from core.security import hash_password, verify_password
@@ -13,13 +14,18 @@ from models.password_reset_otp_model import PasswordResetOTP
 from repositories.user_repository import UserRepository
 from repositories.password_reset_repository import PasswordResetRepository
 from repositories.password_history_repository import PasswordHistoryRepository
-from providers.email_provider import EmailProvider
+from providers.email_provider import EmailProvider, email_configuration_issues, delivery_failure_reason
+from services.account_security_service import eligible, lock_user, revoke_all, now_utc
+
+logger = logging.getLogger("uvicorn.error").getChild(__name__)
 
 
 class ForgotPasswordService:
 
     @staticmethod
     def _hash_otp(user_id, otp: str) -> str:
+        if len(settings.otp_hash_secret) < 32:
+            raise HTTPException(503, 'Password recovery is unavailable')
         message = f"{user_id}:password_reset:{otp}"
         return hmac.new(
             settings.otp_hash_secret.encode(),
@@ -29,27 +35,52 @@ class ForgotPasswordService:
 
     @staticmethod
     def send_otp(db: Session, email: str):
+        # Configuration checks are identical for known and unknown addresses.
+        issues = email_configuration_issues()
+        if len(settings.otp_hash_secret) < 32:
+            issues.append("OTP_HASH_SECRET (minimum 32 characters)")
+        if issues:
+            logger.error("Password recovery unavailable: check %s", ", ".join(issues))
+            raise HTTPException(503, "Password recovery is temporarily unavailable")
+
         generic_response = {
+            "resend_cooldown_seconds": settings.otp_resend_cooldown_seconds,
+            "expires_in_seconds": settings.otp_expiry_seconds,
+            "max_attempts": settings.otp_max_attempts,
             "message": (
                 "If an account exists for this email, "
                 "a password reset OTP will be sent."
             )
         }
 
-        user = UserRepository.get_by_email(db, email)
+        user = UserRepository.get_by_email(db, email.strip().lower())
 
-        if not user or user.is_deleted:
+        if not eligible(user):
+            logger.info("Password recovery request suppressed: unknown or ineligible account")
+            return generic_response
+        user = lock_user(db, user.id)
+        if not eligible(user):
+            logger.info("Password recovery request suppressed: account no longer eligible")
             return generic_response
 
-        now = datetime.utcnow()
+        now = now_utc()
 
         latest = PasswordResetRepository.get_latest(db, user.id)
 
         if latest and (
             now - latest.created_at.replace(tzinfo=None)
         ).total_seconds() < settings.otp_resend_cooldown_seconds:
+            logger.info("Password recovery request suppressed: resend cooldown")
             return generic_response
 
+        # Locking read avoids stale MySQL repeatable-read snapshots.
+        recent = db.scalars(select(PasswordResetOTP.id).where(
+            PasswordResetOTP.user_id == user.id,
+            PasswordResetOTP.created_at >= now - timedelta(hours=1),
+        ).limit(settings.otp_max_sends_per_hour).with_for_update()).all()
+        if len(recent) >= settings.otp_max_sends_per_hour:
+            logger.info("Password recovery request suppressed: hourly send quota")
+            return generic_response
         otp = f"{secrets.randbelow(1_000_000):06d}"
 
         record = PasswordResetOTP(
@@ -74,13 +105,16 @@ class ForgotPasswordService:
 
         try:
             EmailProvider.send_otp(user.email, otp)
-        except Exception:
+        except Exception as exc:
+            logger.error("Password recovery OTP delivery failed: provider=%s reason=%s",
+                         settings.email_provider.strip().lower(), delivery_failure_reason(exc))
             db.rollback()
-            raise HTTPException(
-                status_code=503,
-                detail="Unable to send the reset email. Please try again.",
-            )
+            # Failed delivery still consumes send quota and cooldown.
+            record.consumed_at = now_utc()
+            db.commit()
+            return generic_response
 
+        logger.info("Password recovery OTP accepted by email provider")
         return generic_response
 
     @staticmethod
@@ -90,15 +124,17 @@ class ForgotPasswordService:
         otp: str,
         new_password: str,
     ):
-        user = UserRepository.get_by_email(db, email)
+        user = UserRepository.get_by_email(db, email.strip().lower())
 
-        if not user or user.is_deleted:
+        if user:
+            user = lock_user(db, user.id)
+        if not eligible(user):
             raise HTTPException(
                 status_code=400,
                 detail="Invalid or expired OTP",
             )
 
-        now = datetime.utcnow()
+        now = now_utc()
 
         try:
             record = (
@@ -108,15 +144,18 @@ class ForgotPasswordService:
                     PasswordResetOTP.consumed_at.is_(None),
                 )
                 .order_by(PasswordResetOTP.created_at.desc())
+                .limit(1)
+                .populate_existing()
                 .with_for_update()
                 .first()
             )
 
-            if (
-                not record
-                or record.expires_at.replace(tzinfo=None) <= now
-                or record.attempts >= settings.otp_max_attempts
-            ):
+            if record and (record.expires_at.replace(tzinfo=None) <= now
+                           or record.attempts >= settings.otp_max_attempts):
+                record.consumed_at = now
+                db.commit()
+                raise HTTPException(400, "Invalid or expired OTP")
+            if not record:
                 raise HTTPException(
                     status_code=400,
                     detail="Invalid or expired OTP",
@@ -130,6 +169,8 @@ class ForgotPasswordService:
                 record.otp_hash, submitted_hash
             ):
                 record.attempts += 1
+                if record.attempts >= settings.otp_max_attempts:
+                    record.consumed_at = now
                 db.commit()
                 raise HTTPException(
                     status_code=400,
@@ -164,9 +205,8 @@ class ForgotPasswordService:
             )
 
             user.password_hash = hash_password(new_password)
-            user.password_expires_at = now + relativedelta(
-                months=1
-            )
+            user.password_expires_at = None
+            revoke_all(db, user, 'password_reset')
 
             record.consumed_at = now
 
