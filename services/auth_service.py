@@ -14,7 +14,7 @@ from repositories.user_repository import UserRepository
 from repositories.verification_repository import VerificationRepository
 from services.user_settings_service import get_or_create_user_settings
 from services.verification_service import VerificationService
-from services.account_security_service import event, lock_user
+from services.account_security_service import event, lock_user, record_failed_login
 
 
 class LoginService:
@@ -75,7 +75,7 @@ class LoginService:
         ):
 
             if user and not user.is_deleted:
-                event(db, user.id, "login_failed", "failed")
+                record_failed_login(db, user.id)
                 db.commit()
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
