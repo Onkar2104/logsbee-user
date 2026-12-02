@@ -286,3 +286,29 @@ def test_shared_otp_send_limit_and_cooldown(db, recovery, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         VerificationService.send_otp(db, user.id, "email", "password_change")
     assert exc.value.status_code == 429 and len(sent) == 3
+
+
+def test_unverified_user_cannot_create_or_refresh_session(db):
+    from services.account_security_service import create_session, rotate_refresh
+    user = create_user(db)
+    _, refresh, _ = create_session(db, user.id, 0, "")
+    user.is_email_verified = False
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        create_session(db, user.id, 0, "")
+    assert exc.value.status_code == 401
+    with pytest.raises(HTTPException) as exc:
+        rotate_refresh(db, refresh)
+    assert exc.value.status_code == 401
+
+
+def test_unverified_password_login_blocked(db):
+    from services.auth_service import LoginService
+    from core.security import hash_password
+    user = create_user(db)
+    user.password_hash = hash_password("SampleCurrent2026!")
+    user.is_email_verified = False
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        LoginService.login(db, user.email, "SampleCurrent2026!")
+    assert exc.value.status_code == 403

@@ -86,6 +86,8 @@ class LoginService:
         if not user or user.password_hash != expected_hash:
             raise HTTPException(401, 'Invalid email or password')
         LoginService._check_account_active(user)
+        if not user.is_email_verified:
+            raise HTTPException(403, 'Please verify your email before signing in')
         LoginService._check_password_expiry(user)
 
         # Check whether 2FA is enabled.
@@ -156,6 +158,8 @@ class LoginService:
             )
 
         LoginService._check_account_active(user)
+        if not user.is_email_verified:
+            raise HTTPException(403, 'Please verify your email before signing in')
         LoginService._check_password_expiry(user)
 
         if issue_tokens:
@@ -206,6 +210,8 @@ class LoginService:
             )
 
         LoginService._check_account_active(user)
+        if not user.is_email_verified:
+            raise HTTPException(403, 'Please verify your email before signing in')
         LoginService._check_password_expiry(user)
 
         return {

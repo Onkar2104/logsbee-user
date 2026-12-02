@@ -65,7 +65,7 @@ def issue_refresh(db, session):
 def create_session(db, user_id, expected_version, agent):
     from core.security import create_access_token
     user = lock_user(db, user_id)
-    if not eligible(user, verified=False) or user.session_version != expected_version:
+    if not eligible(user) or user.session_version != expected_version:
         raise invalid_session()
     now = now_utc()
     row = UserSession(user_id=user.id, session_version=user.session_version, device_label=device_label(agent), created_at=now, last_active_at=now, expires_at=now+timedelta(days=7))
@@ -92,7 +92,7 @@ def rotate_refresh(db, secret):
     # Always acquire the user lock before session/token locks; password changes
     # and revocations serialize with rotation.
     user = lock_user(db, session.user_id)
-    if not eligible(user, verified=False):
+    if not eligible(user):
         raise invalid_session()
     session = db.scalar(select(UserSession).where(UserSession.id == session.id).execution_options(populate_existing=True).with_for_update())
     token = db.scalar(select(SessionRefreshToken).where(SessionRefreshToken.id == token.id).execution_options(populate_existing=True).with_for_update())
