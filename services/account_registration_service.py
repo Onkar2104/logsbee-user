@@ -49,6 +49,7 @@ class AccountRegistrationService:
             address=data.address,
             is_email_verified=False,
             is_active=False,
+            registration_pending=True,
             created_by=None,
         )
 
