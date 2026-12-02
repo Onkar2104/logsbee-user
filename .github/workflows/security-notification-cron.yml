@@ -2,7 +2,7 @@ name: Identity security notifications
 
 on:
   schedule:
-    - cron: '2-59/5 * * * *'
+    - cron: '2 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -11,6 +11,7 @@ on:
         options:
           - dry-run
           - apply
+          - lock-test
         default: dry-run
         required: true
 
@@ -23,13 +24,8 @@ concurrency:
 
 jobs:
   worker:
-    if: >-
-      github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'schedule' && vars.SECURITY_CRON_ACTIVE == 'true' &&
-        vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true') ||
-       (github.event_name == 'workflow_dispatch' && vars.SECURITY_CRON_MANUAL_ENABLED == 'true' &&
-        (inputs.mode == 'dry-run' ||
-         (inputs.mode == 'apply' && vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true'))))
+    # Manual dispatch always reaches validation on main; disabled schedules stay cheap.
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.SECURITY_CRON_ACTIVE == 'true' && vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: identity-security-cron
@@ -41,6 +37,17 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+      - name: Validate execution configuration
+        env:
+          CRON_REF: ${{ github.ref }}
+          CRON_EVENT: ${{ github.event_name }}
+          CRON_MODE: ${{ github.event.inputs.mode || 'apply' }}
+          CRON_MANUAL: ${{ vars.SECURITY_CRON_MANUAL_ENABLED }}
+          CRON_ACTIVE: ${{ vars.SECURITY_CRON_ACTIVE }}
+          CRON_WORKER: ${{ vars.SECURITY_NOTIFICATION_WORKER_ENABLED }}
+          CRON_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER }}
+          CRON_RETENTION: ${{ vars.SECURITY_ACTIVITY_RETENTION_DAYS || '90' }}
+        run: python -m services.security_cron_guard
       - name: Install dependencies
         run: python -m pip install -r requirements.txt
       - name: Run security worker
@@ -58,15 +65,20 @@ jobs:
           SMTP_PORT: ${{ vars.SECURITY_CRON_SMTP_PORT || '465' }}
           SECURITY_ACTIVITY_RETENTION_DAYS: ${{ vars.SECURITY_ACTIVITY_RETENTION_DAYS || '90' }}
           SECURITY_NOTIFICATION_WORKER_ENABLED: ${{ vars.SECURITY_NOTIFICATION_WORKER_ENABLED || 'false' }}
-          MODE: ${{ inputs.mode || 'apply' }}
+          MODE: ${{ github.event.inputs.mode || 'apply' }}
         shell: bash
         run: |
           set -euo pipefail
           # Refuse a local/SQLite URL or an unspecified database.
           python -c 'import os; from sqlalchemy.engine import make_url; u=make_url(os.environ["DATABASE_URL"]); assert u.get_backend_name() in ("postgres", "postgresql") and u.host and u.database and u.host not in ("localhost", "127.0.0.1"), "External production PostgreSQL URL required"'
+          # Validate provider credentials before any apply-mode database work.
+          if [ "$MODE" = apply ]; then
+            python -c 'from providers.email_provider import EmailProvider; from core.config import settings; from providers.email_provider import email_configuration_issues; issues=email_configuration_issues(); assert not issues, "Email provider configuration incomplete"'
+          fi
           python -m alembic current --check-heads
           case "$MODE" in
             dry-run) python -m services.security_notification_worker --dry-run ;;
             apply) python -m services.security_notification_worker ;;
+            lock-test) python -m services.security_cron_lock_test ;;
             *) exit 1 ;;
           esac
