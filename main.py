@@ -1,4 +1,6 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
@@ -50,6 +52,17 @@ cors_origins = [
 ]
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+
+
+@app.exception_handler(RequestValidationError)
+async def safe_validation_error(request: Request, exc: RequestValidationError):
+    # Retain standard 422 error locations/messages, never echo submitted secrets
+    # (including validation failures involving a complete request body).
+    detail = [{"type": err.get("type", "validation_error"),
+               "loc": list(err.get("loc", ())),
+               "msg": err.get("msg", "Invalid input")}
+              for err in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": detail})
 
 # For a new database this creates the schema. Existing databases require
 # explicit migrations; create_all does not alter existing table definitions.

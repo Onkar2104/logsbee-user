@@ -24,6 +24,7 @@ class VerificationRepository:
                 VerificationOTP.channel == channel,
                 VerificationOTP.purpose == purpose,
             )
+            .execution_options(populate_existing=True)
             .with_for_update()
         )
 

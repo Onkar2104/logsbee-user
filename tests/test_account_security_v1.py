@@ -134,3 +134,21 @@ def test_outbox_delivery_and_retention(db,monkeypatch):
     assert len(sent)==1 and sent[0][1]=="Password changed"
     assert result["expired_events"]==1
     assert db.scalar(select(func.count()).select_from(SecurityOutbox))==1
+
+
+def test_locked_otp_query_refreshes_preloaded_record(db):
+    from datetime import timedelta
+    from models.otp_verification_model import VerificationOTP
+    from repositories.verification_repository import VerificationRepository
+    from services.account_security_service import now_utc
+    user = create_user(db)
+    row = VerificationOTP(user_id=user.id, channel="email", purpose="login_2fa", otp_hash="synthetic-test-hash", created_at=now_utc(), expires_at=now_utc()+timedelta(minutes=5), attempts=0)
+    db.add(row)
+    db.commit()
+    challenge_id = row.id
+    assert row.consumed_at is None
+    # Bypass ORM synchronization to simulate a stale identity-map entry.
+    from sqlalchemy import update
+    db.execute(update(VerificationOTP).where(VerificationOTP.id==challenge_id).values(consumed_at=now_utc()).execution_options(synchronize_session=False))
+    refreshed = VerificationRepository.get_by_id(db, challenge_id, "email", "login_2fa")
+    assert refreshed.consumed_at is not None
