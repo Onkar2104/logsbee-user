@@ -606,3 +606,62 @@ def test_email_recovery_http_contract(db, monkeypatch):
         recovery.side_effect = HTTPException(401, "Invalid email or password")
         assert client.post(url, json=payload).status_code == 401
         assert recovery.call_count == 2
+
+
+def test_security_admin_lookup_http_authentication_and_tenant_scope(db, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from routers import internal_reminder_router as routes
+    from models.account_model import Account
+    from models.user_role_model import UserRole
+    from models.user_model import User
+    secret = "synthetic-service-test-credential-only"
+    monkeypatch.setattr(routes.settings, "voicedocs_reminder_service_token", secret)
+    monkeypatch.setattr(routes.settings, "organization_security_alerts_enabled", True)
+    first = Account(name="First test organization")
+    second = Account(name="Second test organization")
+    role = UserRole(name="admin", is_system_role=True)
+    db.add_all([first, second, role])
+    db.flush()
+    def admin(account, email, verified=True):
+        row = User(account_id=account.account_id, first_name="Test", last_name="Admin",
+                   email=email, password_hash="unused", user_role_id=role.id,
+                   is_active=True, is_email_verified=verified)
+        db.add(row)
+        return row
+    allowed = admin(first, "allowed@example.com")
+    admin(first, "unverified@example.com", False)
+    admin(second, "other@example.com")
+    db.commit()
+    account_id, user_id = str(first.account_id), str(allowed.id)
+    app = FastAPI()
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_db] = lambda: db
+    # The HTTP client runs in a separate thread; use a precomputed result
+    # only for the transport checks. Query eligibility on the fixture thread.
+    result = routes.security_admins(first.account_id, db)
+    assert result == {"items": [{"account_id": account_id, "user_id": user_id,
+                                  "email": "allowed@example.com"}]}
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+    from models.base import Base
+    engine = create_engine("sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool)
+    Base.metadata.create_all(engine)
+    def isolated_db():
+        with Session(engine) as session:
+            yield session
+    app.dependency_overrides[routes.get_db] = isolated_db
+    try:
+        with TestClient(app) as client:
+            url = "/api/internal/voicedocs/security-admins"
+            params = {"account_id": account_id}
+            headers = {"Authorization": "Bearer " + secret}
+            assert client.get(url, params=params).status_code == 401
+            assert client.get(url, params=params, headers={"Authorization": "Bearer wrong"}).status_code == 401
+            assert client.get(url, headers=headers).status_code == 422
+            assert client.get(url, params=params, headers=headers).json() == {"items": []}
+            monkeypatch.setattr(routes.settings, "organization_security_alerts_enabled", False)
+            assert client.get(url, params=params, headers=headers).status_code == 503
+    finally:
+        engine.dispose()
