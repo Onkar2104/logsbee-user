@@ -1,0 +1,4 @@
+# Verified historical false positives: empty OTP_HASH_SECRET followed by OTP_EXPIRY_SECONDS=300.
+# Restrict exceptions to the exact commit, file, rule and starting line.
+b5693f885a1ca39dbb7ed2145576b268f650364c:.env.production.example:generic-api-key:21
+57e93c7ed15b749b72f349d83d90a9dc1d325ce2:.env.example:generic-api-key:18
