@@ -23,6 +23,8 @@ LABELS = {
     "all_sessions_revoked": "All sessions signed out",
     "refresh_reuse": "Possible session credential reuse detected",
     "repeated_login_failures": "Repeated unsuccessful sign-in attempts detected",
+    "organization_repeated_login_failures": "Repeated unsuccessful sign-in attempts in your organization",
+    "organization_refresh_reuse": "Possible session credential reuse in your organization",
 }
 
 def run_cycle(db, *, limit=25, dry_run=False):
@@ -40,7 +42,13 @@ def run_cycle(db, *, limit=25, dry_run=False):
         event = db.get(SecurityEvent, row.event_id)
         user = db.get(User, event.user_id) if event else None
         label = LABELS.get(event.event_type) if event else None
-        if not user or user.is_deleted or not user.is_email_verified or not label or event.created_at < cutoff:
+        organization_alert = bool(event and event.event_type.startswith("organization_"))
+        admin_allowed = not organization_alert or bool(
+            settings.organization_security_alerts_enabled and user and user.is_active
+            and user.account_id and user.account and user.account.is_active and not user.account.is_deleted
+            and user.user_role and user.user_role.is_system_role and not user.user_role.is_deleted
+            and user.user_role.account_id is None and user.user_role.name.lower() == "admin")
+        if not admin_allowed or not user or user.is_deleted or not user.is_email_verified or not label or event.created_at < cutoff:
             row.delivery_status = "skipped"
             skipped += 1
         else:
