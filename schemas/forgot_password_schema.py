@@ -8,8 +8,8 @@ class ForgotPasswordRequest(BaseModel):
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
     otp: str = Field(pattern=r"^[0-9]{6}$")
-    new_password: SecretStr
-    confirm_password: SecretStr
+    new_password: SecretStr = Field(min_length=8, max_length=128)
+    confirm_password: SecretStr = Field(min_length=8, max_length=128)
 
     @model_validator(mode="after")
     def check_passwords_match(self):

@@ -33,7 +33,7 @@ def utc_now() -> datetime:
 class VerificationService:
 
     ALLOWED_PURPOSES = {
-        "email": {"email_verification", "account_email_verification", "login_2fa", "two_factor_activation"},
+        "email": {"email_verification", "account_email_verification", "login_2fa", "two_factor_activation", "password_change", "two_factor_change"},
         "whatsapp": {"phone_verification"},
     }
 
@@ -141,7 +141,7 @@ class VerificationService:
                 )
 
             if (
-                purpose in {"login_2fa", "two_factor_activation"}
+                purpose in {"login_2fa", "two_factor_activation", "password_change", "two_factor_change"}
                 and not user.is_email_verified
             ):
                 raise HTTPException(
@@ -302,7 +302,7 @@ class VerificationService:
             return {
                 "requires_2fa": True,
                 "challenge_id": str(record.id),
-                "message": "OTP sent to your registered {channel} address",
+                "message": f"OTP sent to your registered {channel} address",
             }
 
         return {

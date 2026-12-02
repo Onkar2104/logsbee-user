@@ -1,7 +1,6 @@
 import uuid
 from datetime import datetime, timezone
 
-from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -19,6 +18,9 @@ from models.user_model import User
 from repositories.user_repository import UserRepository
 from repositories.password_history_repository import PasswordHistoryRepository
 from schemas.user_schema import UserCreate, UserUpdate
+from services.account_security_service import lock_user, revoke_all
+from services.security_challenge_service import consume_code
+from services.user_settings_service import get_or_create_user_settings
 
 
 class UserService:
@@ -165,12 +167,14 @@ class UserService:
 
     @staticmethod
     def change_password(db: Session, request, current_user):
-        user = current_user
-        if not user or user.is_deleted:
+        user = lock_user(db, current_user.id)
+        if not user or user.is_deleted or not user.is_active:
             raise HTTPException(status_code=404, detail="User not found")
 
         current_password = request.current_password.get_secret_value()
         new_password = request.new_password.get_secret_value()
+        if request.confirm_password is not None and request.confirm_password.get_secret_value() != new_password:
+            raise HTTPException(400, 'Passwords do not match')
         if not verify_password(current_password, user.password_hash):
             raise HTTPException(status_code=400, detail="Current password is incorrect")
         if verify_password(new_password, user.password_hash):
@@ -181,12 +185,15 @@ class UserService:
             if verify_password(new_password, record.password_hash):
                 raise HTTPException(status_code=400, detail="You cannot reuse any of your last 5 passwords")
 
+        if get_or_create_user_settings(db, user.id).two_factor_enabled:
+            consume_code(db, user, 'password_change', request.otp)
         now = datetime.now(timezone.utc)
         try:
             PasswordHistoryRepository.add(db, user.id, user.password_hash)
             PasswordHistoryRepository.keep_last_five(db, user.id)
             user.password_hash = hash_password(new_password)
-            user.password_expires_at = now + relativedelta(months=1)
+            user.password_expires_at = None
+            revoke_all(db, user, 'password_changed')
             user.updated_at = now
             db.commit()
             db.refresh(user)

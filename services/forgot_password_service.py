@@ -3,7 +3,6 @@ import hmac
 import secrets
 from datetime import datetime, timedelta
 
-from dateutil.relativedelta import relativedelta
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
@@ -14,12 +13,15 @@ from repositories.user_repository import UserRepository
 from repositories.password_reset_repository import PasswordResetRepository
 from repositories.password_history_repository import PasswordHistoryRepository
 from providers.email_provider import EmailProvider
+from services.account_security_service import eligible, lock_user, revoke_all
 
 
 class ForgotPasswordService:
 
     @staticmethod
     def _hash_otp(user_id, otp: str) -> str:
+        if len(settings.otp_hash_secret) < 32:
+            raise HTTPException(503, 'Password recovery is unavailable')
         message = f"{user_id}:password_reset:{otp}"
         return hmac.new(
             settings.otp_hash_secret.encode(),
@@ -38,7 +40,10 @@ class ForgotPasswordService:
 
         user = UserRepository.get_by_email(db, email)
 
-        if not user or user.is_deleted:
+        if not eligible(user):
+            return generic_response
+        user = lock_user(db, user.id)
+        if not eligible(user):
             return generic_response
 
         now = datetime.utcnow()
@@ -76,10 +81,9 @@ class ForgotPasswordService:
             EmailProvider.send_otp(user.email, otp)
         except Exception:
             db.rollback()
-            raise HTTPException(
-                status_code=503,
-                detail="Unable to send the reset email. Please try again.",
-            )
+            record.consumed_at = datetime.utcnow()
+            db.commit()
+            return generic_response
 
         return generic_response
 
@@ -92,7 +96,9 @@ class ForgotPasswordService:
     ):
         user = UserRepository.get_by_email(db, email)
 
-        if not user or user.is_deleted:
+        if user:
+            user = lock_user(db, user.id)
+        if not eligible(user):
             raise HTTPException(
                 status_code=400,
                 detail="Invalid or expired OTP",
@@ -164,9 +170,8 @@ class ForgotPasswordService:
             )
 
             user.password_hash = hash_password(new_password)
-            user.password_expires_at = now + relativedelta(
-                months=1
-            )
+            user.password_expires_at = None
+            revoke_all(db, user, 'password_reset')
 
             record.consumed_at = now
 

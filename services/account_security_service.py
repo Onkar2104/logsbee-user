@@ -40,7 +40,7 @@ def revoke_all(db, user, reason, notify=True):
     now = now_utc()
     user.session_version += 1
     db.execute(update(UserSession).where(UserSession.user_id == user.id, UserSession.revoked_at.is_(None)).values(revoked_at=now, revoked_reason=reason))
-    db.execute(update(VerificationOTP).where(VerificationOTP.user_id == user.id, VerificationOTP.consumed_at.is_(None), VerificationOTP.purpose.in_(["login_2fa", "two_factor_activation", "security_change"])).values(consumed_at=now))
+    db.execute(update(VerificationOTP).where(VerificationOTP.user_id == user.id, VerificationOTP.consumed_at.is_(None), VerificationOTP.purpose.in_(["login_2fa", "two_factor_activation", "password_change", "two_factor_change"])).values(consumed_at=now))
     db.execute(update(PasswordResetOTP).where(PasswordResetOTP.user_id == user.id, PasswordResetOTP.consumed_at.is_(None)).values(consumed_at=now))
     event(db, user.id, reason, notify=notify)
 

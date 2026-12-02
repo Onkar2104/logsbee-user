@@ -61,3 +61,6 @@ class UserResponse(BaseModel):
 class PasswordChange(BaseModel):
     current_password: SecretStr
     new_password: SecretStr = Field(min_length=8, max_length=128)
+    confirm_password: SecretStr | None = Field(default=None, min_length=8, max_length=128)
+    otp: str | None = Field(default=None, pattern=r'^[0-9]{6}
+)
