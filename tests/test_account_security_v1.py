@@ -372,3 +372,106 @@ def test_failed_login_alerts_are_user_scoped_and_require_verified_email(db):
         SecurityEvent.event_type == "repeated_login_failures"))
     assert alert.user_id == first.id
     assert db.scalar(select(func.count()).select_from(SecurityOutbox)) == 1
+
+
+@pytest.fixture
+def organization_alert_context(db, monkeypatch):
+    from core.config import settings
+    from models.account_model import Account
+    from models.user_model import User
+    from models.user_role_model import UserRole
+    monkeypatch.setattr(settings, "organization_security_alerts_enabled", True)
+    a, b = Account(name="Organization A"), Account(name="Organization B")
+    db.add_all([a, b])
+    db.flush()
+    admin_role = UserRole(name="admin", is_system_role=True)
+    member_role = UserRole(name="user", is_system_role=True)
+    custom_role = UserRole(name="admin", is_system_role=False, account_id=a.account_id)
+    db.add_all([admin_role, member_role, custom_role])
+    db.flush()
+    def member(account, role, **flags):
+        values = dict(is_active=True, is_email_verified=True, is_deleted=False)
+        values.update(flags)
+        row = User(account_id=account.account_id, user_role_id=role.id,
+                   first_name="Test", last_name="Member", email=f"{uuid.uuid4()}@example.com",
+                   password_hash="unused", **values)
+        db.add(row)
+        db.flush()
+        return row
+    actor = member(a, member_role)
+    admin = member(a, admin_role)
+    foreign = member(b, admin_role)
+    member(a, admin_role, is_email_verified=False)
+    member(a, admin_role, is_active=False)
+    member(a, admin_role, is_deleted=True)
+    member(a, custom_role)
+    db.commit()
+    return actor, admin, foreign, b, member_role
+
+
+@pytest.mark.parametrize("kind", ["repeated_login_failures", "refresh_reuse"])
+def test_organization_alert_recipient_and_cooldown(db, organization_alert_context, kind):
+    from services.account_security_service import notify_organization_admins
+    from models.security_model import SecurityEvent, SecurityOutbox
+    actor, admin, _, _, _ = organization_alert_context
+    notify_organization_admins(db, actor, kind)
+    db.commit()
+    notify_organization_admins(db, actor, kind)
+    db.commit()
+    rows = db.scalars(select(SecurityEvent)).all()
+    assert len(rows) == 1
+    assert rows[0].user_id == admin.id
+    assert rows[0].event_type == "organization_" + kind
+    assert rows[0].device_label == str(actor.account_id)
+    assert db.scalar(select(func.count()).select_from(SecurityOutbox)) == 1
+
+
+@pytest.mark.parametrize("change", ["organization", "role", "verification", "inactive", "deleted", "account_disabled"])
+def test_organization_alert_recipient_revalidation(db, monkeypatch, organization_alert_context, change):
+    from services.account_security_service import notify_organization_admins
+    from services import security_notification_worker as worker
+    actor, admin, _, other, member_role = organization_alert_context
+    notify_organization_admins(db, actor, "refresh_reuse")
+    db.commit()
+    if change == "organization":
+        admin.account_id = other.account_id
+    elif change == "role":
+        admin.user_role_id = member_role.id
+    elif change == "verification":
+        admin.is_email_verified = False
+    elif change == "inactive":
+        admin.is_active = False
+    elif change == "deleted":
+        admin.is_deleted = True
+    else:
+        admin.account.is_active = False
+    db.commit()
+    calls = []
+    monkeypatch.setattr(worker.EmailProvider, "send_security_alert", lambda *args: calls.append(args))
+    result = worker.run_cycle(db)
+    assert result["skipped"] == 1
+    assert calls == []
+
+
+def test_organization_alert_delivery(db, monkeypatch, organization_alert_context):
+    from services.account_security_service import notify_organization_admins
+    from services import security_notification_worker as worker
+    actor, admin, _, _, _ = organization_alert_context
+    notify_organization_admins(db, actor, "refresh_reuse")
+    db.commit()
+    calls = []
+    monkeypatch.setattr(worker.EmailProvider, "send_security_alert", lambda *args: calls.append(args))
+    assert worker.run_cycle(db)["sent"] == 1
+    assert len(calls) == 1
+    assert calls[0][0] == admin.email
+    assert actor.email not in str(calls)
+    assert worker.run_cycle(db)["sent"] == 0
+
+
+def test_security_admin_lookup(db, organization_alert_context):
+    from routers.internal_reminder_router import security_admins
+    actor, admin, foreign, other, _ = organization_alert_context
+    assert security_admins(actor.account_id, db)["items"] == [
+        {"account_id": str(actor.account_id), "user_id": str(admin.id), "email": admin.email}]
+    assert security_admins(other.account_id, db)["items"] == [
+        {"account_id": str(other.account_id), "user_id": str(foreign.id), "email": foreign.email}]
