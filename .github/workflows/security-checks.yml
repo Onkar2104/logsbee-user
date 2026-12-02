@@ -62,6 +62,6 @@ jobs:
           print(f"Potential credential leaks: {len(findings)}")
           for item in findings:
               print(json.dumps({key: item.get(key) for key in
-                  ("RuleID", "File", "StartLine", "Commit")}, ensure_ascii=True))
+                  ("RuleID", "File", "StartLine", "EndLine", "StartColumn", "EndColumn", "Commit", "Fingerprint")}, ensure_ascii=True))
           PY
           exit "$status"
