@@ -39,6 +39,9 @@ def get_current_user(
             detail="User not found or inactive",
         )
 
+    if not user.is_email_verified:
+        raise HTTPException(403, 'Verify your email before signing in.')
+
     # Account users cannot continue using tokens after their organization
     # has been suspended or soft-deleted. Platform Super Admin has no account.
     if user.account_id is not None:
