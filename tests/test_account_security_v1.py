@@ -475,3 +475,46 @@ def test_security_admin_lookup(db, organization_alert_context):
         {"account_id": str(actor.account_id), "user_id": str(admin.id), "email": admin.email}]
     assert security_admins(other.account_id, db)["items"] == [
         {"account_id": str(other.account_id), "user_id": str(foreign.id), "email": foreign.email}]
+
+
+def test_email_recovery_requires_password_and_active_user(db, monkeypatch):
+    from core.security import hash_password
+    from services import email_verification_recovery as recovery
+    from unittest.mock import Mock
+    user = create_user(db)
+    user.password_hash = hash_password("SyntheticRecovery2026!")
+    user.is_email_verified = False
+    db.commit()
+    send = Mock(return_value={"message": "Code sent"})
+    monkeypatch.setattr(recovery.VerificationService, "send_otp", send)
+    with pytest.raises(HTTPException) as exc:
+        recovery.recover_email(db, user.email, "wrong")
+    assert exc.value.status_code == 401
+    send.assert_not_called()
+    result = recovery.recover_email(db, user.email, "SyntheticRecovery2026!")
+    assert result == {"message": "Code sent", "next_step": "email_verification"}
+    send.assert_called_once()
+    user.is_active = False
+    db.commit()
+    with pytest.raises(HTTPException) as exc:
+        recovery.recover_email(db, user.email, "SyntheticRecovery2026!")
+    assert exc.value.status_code == 403
+    assert send.call_count == 1
+
+
+def test_email_recovery_otp_does_not_create_session(db, monkeypatch):
+    from core.security import hash_password
+    from services import email_verification_recovery as recovery
+    from models.security_model import UserSession
+    from unittest.mock import Mock
+    user = create_user(db)
+    user.password_hash = hash_password("SyntheticRecovery2026!")
+    user.is_email_verified = False
+    db.commit()
+    verify = Mock()
+    monkeypatch.setattr(recovery.VerificationService, "verify_otp", verify)
+    result = recovery.recover_email(db, user.email, "SyntheticRecovery2026!", "123456")
+    assert result["next_step"] == "sign_in"
+    assert set(result) == {"next_step", "message"}
+    verify.assert_called_once_with(db, user.id, "email", "123456", purpose="email_verification")
+    assert db.scalar(select(func.count()).select_from(UserSession)) == 0
