@@ -35,7 +35,10 @@ logger = logging.getLogger(__name__)
 # """
 #         )
 
-#         if settings.smtp_port == 465:
+#         message.add_alternative(_otp_html(otp), subtype='html')
+        message.get_payload()[-1].add_related(LOGO_PATH.read_bytes(), maintype='image', subtype='png', cid=f'<{LOGO_CID}>', disposition='inline', filename='docsbee-logo.png')
+
+        if settings.smtp_port == 465:
 #             with smtplib.SMTP_SSL(
 #                 settings.smtp_host,
 #                 settings.smtp_port,
@@ -67,8 +70,23 @@ import smtplib
 import requests
 from email.message import EmailMessage
 from email.headerregistry import Address
+from pathlib import Path
+from html import escape
+import base64
 
 from core.config import settings
+
+
+LOGO_PATH = Path(__file__).resolve().parent / 'assets' / 'docsbee-logo.png'
+LOGO_CID = 'docsbee-logo'
+
+
+def _otp_html(otp):
+    brand = escape(settings.email_brand_name)
+    return f'''<!doctype html><html lang="en"><body style="margin:0;padding:24px 12px;background:#f5f7fb;font-family:Arial,sans-serif;color:#19263d">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:520px;background:#fff;border:1px solid #e1e7ef;border-radius:12px">
+<tr><td style="padding:22px;border-bottom:1px solid #e1e7ef"><img src="cid:{LOGO_CID}" alt="DocsBee logo" width="44" height="44" style="vertical-align:middle;margin-right:10px"><strong style="font-size:21px;vertical-align:middle;color:#19263d">{brand}</strong></td></tr>
+<tr><td style="padding:24px;line-height:1.65"><h1 style="font-size:21px;margin:0 0 16px">Your {brand} verification code</h1><p>Hello,</p><p>Your verification code is:</p><div style="background:#edf2ff;color:#2447b7;padding:18px;text-align:center;font-size:28px;font-weight:bold;letter-spacing:5px;border-radius:8px">{escape(str(otp))}</div><p>This code expires in 5 minutes. Do not share this code with anyone.</p><p>If you did not request this code, you can ignore this email.</p><p>Regards,<br>{brand} Team</p></td></tr></table></td></tr></table></body></html>'''
 
 
 class EmailProvider:
@@ -131,6 +149,12 @@ Regards,
                 }
             ]
         }
+
+        payload['Messages'][0]['HTMLPart'] = _otp_html(otp)
+        payload['Messages'][0]['InlinedAttachments'] = [{
+            'ContentType': 'image/png', 'Filename': 'docsbee-logo.png',
+            'ContentID': LOGO_CID, 'Base64Content': base64.b64encode(LOGO_PATH.read_bytes()).decode('ascii'),
+        }]
 
         try:
             response = requests.post(
