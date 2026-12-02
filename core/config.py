@@ -10,6 +10,7 @@ class Settings(BaseSettings):
     voicedocs_reminder_service_token: str = ""
 
     email_provider: str = ""
+    email_brand_name: str = "DocsBee"
 
     gmail_address: str = ""
     gmail_app_password: str = ""

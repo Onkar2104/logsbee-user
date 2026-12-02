@@ -45,7 +45,7 @@ class AccountRegistrationService:
         account = Account(
             name=data.name.strip(),
             email=organization_email,
-            contact=data.contact or data.admin.contact,
+            contact=data.contact,
             address=data.address,
             is_email_verified=False,
             is_active=False,
@@ -61,7 +61,7 @@ class AccountRegistrationService:
                 first_name=data.admin.first_name.strip(),
                 last_name=data.admin.last_name.strip(),
                 email=admin_email,
-                contact=data.admin.contact or data.contact,
+                contact=data.admin.contact,
                 password_hash=hash_password(data.admin.password.get_secret_value()),
                 user_role_id=admin_role.id,
                 created_by=None,
