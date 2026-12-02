@@ -1,4 +1,5 @@
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
+from core.limiter import limiter
 from sqlalchemy.orm import Session
 from uuid import UUID
 
@@ -23,6 +24,22 @@ def manage_two_factor_email(
     current_user=Depends(get_current_user),
 ):
     raise HTTPException(409, "Use the password-confirmed security settings flow.")
+
+
+@router.post("/me/verification/email")
+@limiter.limit("5/minute")
+def verify_my_email(
+    request: Request,
+    data: OTPRequest,
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    if current_user.is_email_verified:
+        return {"message": "Already verified", "is_email_verified": True}
+    if data.otp is None:
+        return VerificationController.send_email_otp(db, current_user.id)
+    result = VerificationController.verify_email_otp(db, current_user.id, data.otp)
+    return {**result, "is_email_verified": True}
 
 
 @router.post(
