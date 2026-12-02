@@ -65,5 +65,4 @@ class PasswordChange(BaseModel):
     new_password: SecretStr = Field(min_length=8, max_length=128)
     _validate_new = field_validator('new_password')(validate_new_password)
     confirm_password: SecretStr | None = Field(default=None, min_length=8, max_length=128)
-    otp: str | None = Field(default=None, pattern=r'^[0-9]{6}
-)
+    otp: str | None = Field(default=None, pattern=r"^[0-9]{6}$")
