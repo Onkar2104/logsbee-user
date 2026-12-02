@@ -31,11 +31,11 @@ Configure Actions repository variables:
 - SECURITY_ACTIVITY_RETENTION_DAYS=90
 - SECURITY_CRON_EMAIL_PROVIDER=mailjet (or smtp; optionally SECURITY_CRON_SMTP_HOST and SECURITY_CRON_SMTP_PORT)
 
-Enable only manual dry-run first by setting SECURITY_CRON_MANUAL_ENABLED=true. Dispatch mode dry-run on main and verify output. It does not send mail or delete data. Verify actual retention candidates and test delivery against disposable records before approving apply. Enable SECURITY_NOTIFICATION_WORKER_ENABLED=true only after approval; dispatch apply and verify results. Finally enable SECURITY_CRON_ACTIVE=true only after approving the runner budget.
+Enable only manual dry-run first by setting SECURITY_CRON_MANUAL_ENABLED=true. Dispatch mode dry-run on main and verify output. It does not send mail or delete data. Verify actual retention candidates and test delivery against disposable records before approving apply. Dispatch lock-test on main while the worker is idle. It checks PostgreSQL advisory lock contention across independent connections, survival across commit and release/reacquisition; it sends no mail and changes no records. Manual runs on main now report configuration values and fail explicitly before dependency installation or database access if invalid; disabled schedules still skip. Enable SECURITY_NOTIFICATION_WORKER_ENABLED=true only after approval; dispatch apply and verify results. Finally enable SECURITY_CRON_ACTIVE=true only after approving the runner budget.
 
 ## Schedule and free allowance
 
-Default UTC schedule is minute 2,7,12,...57 every hour (five minutes). GitHub schedules can be delayed or dropped. 8,640 runs per 30 days can exceed private repository included runner minutes; this schedule is NOT guaranteed free. To stay within the available allowance, edit the workflow schedule before enabling, e.g. '2,32 * * * *' (1,440 runs/month) or '2 * * * *' (720 runs/month), and budget for duration, existing DocsBee workflows and other repository usage. Set a zero additional-spend budget with stop usage where supported. No paid service is provisioned by this change. The workflow is disabled by default regardless of the schedule.
+Default UTC schedule is minute 2 of every hour (720 runs per 30 days). GitHub schedules may be delayed or dropped. This reduces runner invocations by 91.7% compared with the former five-minute schedule, but is not guaranteed free. Budget for rounded runner duration, existing DocsBee workflows and other repository usage. Set a zero additional-spend budget with stop usage where supported. No paid service is provisioned. Scheduling remains opt-in.
 
 ## Stop and monitor
 
