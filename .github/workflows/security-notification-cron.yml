@@ -1,0 +1,72 @@
+name: Identity security notifications
+
+on:
+  schedule:
+    - cron: '2-59/5 * * * *'
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Execution mode
+        type: choice
+        options:
+          - dry-run
+          - apply
+        default: dry-run
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docsbee-identity-security-worker
+  cancel-in-progress: false
+
+jobs:
+  worker:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      ((github.event_name == 'schedule' && vars.SECURITY_CRON_ACTIVE == 'true' &&
+        vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true') ||
+       (github.event_name == 'workflow_dispatch' && vars.SECURITY_CRON_MANUAL_ENABLED == 'true' &&
+        (inputs.mode == 'dry-run' ||
+         (inputs.mode == 'apply' && vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true'))))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    environment: identity-security-cron
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+      - name: Run security worker
+        env:
+          DATABASE_URL: ${{ secrets.SECURITY_CRON_DATABASE_URL }}
+          JWT_SECRET_KEY: ${{ secrets.SECURITY_CRON_JWT_SECRET_KEY }}
+          EMAIL_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER }}
+          EMAIL_BRAND_NAME: DocsBee
+          MAILJET_APIKEY_PUBLIC: ${{ secrets.SECURITY_CRON_MAILJET_APIKEY_PUBLIC }}
+          MAILJET_APIKEY_PRIVATE: ${{ secrets.SECURITY_CRON_MAILJET_APIKEY_PRIVATE }}
+          MAILJET_SENDER_EMAIL: ${{ secrets.SECURITY_CRON_MAILJET_SENDER_EMAIL }}
+          GMAIL_ADDRESS: ${{ secrets.SECURITY_CRON_GMAIL_ADDRESS }}
+          GMAIL_APP_PASSWORD: ${{ secrets.SECURITY_CRON_GMAIL_APP_PASSWORD }}
+          SMTP_HOST: ${{ vars.SECURITY_CRON_SMTP_HOST || 'smtp.gmail.com' }}
+          SMTP_PORT: ${{ vars.SECURITY_CRON_SMTP_PORT || '465' }}
+          SECURITY_ACTIVITY_RETENTION_DAYS: ${{ vars.SECURITY_ACTIVITY_RETENTION_DAYS || '90' }}
+          SECURITY_NOTIFICATION_WORKER_ENABLED: ${{ vars.SECURITY_NOTIFICATION_WORKER_ENABLED || 'false' }}
+          MODE: ${{ inputs.mode || 'apply' }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Refuse a local/SQLite URL or an unspecified database.
+          python -c 'import os; from sqlalchemy.engine import make_url; u=make_url(os.environ["DATABASE_URL"]); assert u.get_backend_name() in ("postgres", "postgresql") and u.host and u.database and u.host not in ("localhost", "127.0.0.1"), "External production PostgreSQL URL required"'
+          python -m alembic current --check-heads
+          case "$MODE" in
+            dry-run) python -m services.security_notification_worker --dry-run ;;
+            apply) python -m services.security_notification_worker ;;
+            *) exit 1 ;;
+          esac

@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -27,7 +27,7 @@ class PasswordResetRepository:
                 PasswordResetOTP.user_id == user_id,
                 PasswordResetOTP.consumed_at.is_(None),
             )
-            .values(consumed_at=datetime.utcnow())
+            .values(consumed_at=datetime.now(timezone.utc).replace(tzinfo=None))
         )
         db.execute(statement)
 

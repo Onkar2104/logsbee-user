@@ -4,7 +4,8 @@ import logging
 from datetime import timedelta
 from sqlalchemy import select, delete
 from core.config import settings
-from core.database import SessionLocal
+from core.database import SessionLocal, engine
+from services.security_worker_lock import security_worker_lock
 from models.security_model import SecurityEvent, SecurityOutbox, UserSession, SessionRefreshToken
 from models.user_model import User
 from models import register_all
@@ -71,8 +72,17 @@ def main():
     if not settings.security_notification_worker_enabled and not args.dry_run:
         print("Security worker disabled")
         return
-    with SessionLocal() as db:
-        print(run_cycle(db, dry_run=args.dry_run))
+    with security_worker_lock(engine) as connection:
+        if connection is None:
+            print({"status": "already_running"})
+            return
+        # Bind the session to the same physical connection that owns the lock.
+        # Session commits must not return the connection to the pool.
+        with SessionLocal(bind=connection) as db:
+            result = run_cycle(db, dry_run=args.dry_run)
+            print(result)
+            if result.get("failed", 0):
+                raise SystemExit(1)
 
 if __name__ == "__main__":
     main()

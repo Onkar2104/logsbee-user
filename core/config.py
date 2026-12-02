@@ -45,7 +45,7 @@ class Settings(BaseSettings):
     security_cookie_path: str = "/identity-api/auth/session"
     security_legacy_tokens_enabled: bool = True
     security_allowed_origins: str = ""
-    security_activity_retention_days: int = 90
+    security_activity_retention_days: int = Field(default=90, gt=0)
     security_notification_worker_enabled: bool = False
 
     # Comma-separated browser origins allowed to call this API.
