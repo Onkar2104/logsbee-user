@@ -26,6 +26,7 @@ class Account(Base):
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
     is_email_verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    registration_pending: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 
