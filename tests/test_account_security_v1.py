@@ -152,3 +152,25 @@ def test_locked_otp_query_refreshes_preloaded_record(db):
     db.execute(update(VerificationOTP).where(VerificationOTP.id==challenge_id).values(consumed_at=now_utc()).execution_options(synchronize_session=False))
     refreshed = VerificationRepository.get_by_id(db, challenge_id, "email", "login_2fa")
     assert refreshed.consumed_at is not None
+
+def test_application_modules_compile():
+    # Detect syntax errors in application modules even when the unit tests
+    # do not import those modules. Do not import main or connect to a DB.
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1]
+    paths = [root / "main.py"]
+    for directory in ("core", "controllers", "models", "providers", "repositories", "routers", "schemas", "services", "migrations"):
+        paths.extend((root / directory).rglob("*.py"))
+    for path in paths:
+        compile(path.read_bytes(), str(path), "exec")
+
+
+def test_password_change_schema_validates_optional_otp():
+    from pydantic import ValidationError
+    from schemas.user_schema import PasswordChange
+    payload = {"current_password": "SampleCurrent2026!", "new_password": "SampleUnique2026!"}
+    assert PasswordChange(**payload).otp is None
+    assert PasswordChange(**payload, otp="123456").otp == "123456"
+    for invalid in ("12345", "1234567", "abcdef", "123456\n"):
+        with pytest.raises(ValidationError):
+            PasswordChange(**payload, otp=invalid)
