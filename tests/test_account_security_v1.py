@@ -320,3 +320,55 @@ def test_unverified_email_blocks_login_and_legacy_refresh(db, monkeypatch):
     with pytest.raises(HTTPException) as exc:
         LoginService.refresh_access_token(db, create_refresh_token(str(user.id), 0))
     assert exc.value.status_code == 403
+
+
+def test_repeated_login_failure_alert_threshold_and_cooldown(db, monkeypatch):
+    from datetime import datetime
+    from services import account_security_service as security
+    from models.security_model import SecurityEvent, SecurityOutbox
+    user = create_user(db)
+    clock = [datetime(2026, 1, 1, 12)]
+    monkeypatch.setattr(security, "now_utc", lambda: clock[0])
+    def attempt():
+        security.record_failed_login(db, user.id)
+        db.commit()
+    def alerts():
+        return db.scalar(select(func.count()).select_from(SecurityEvent).where(
+            SecurityEvent.user_id == user.id,
+            SecurityEvent.event_type == "repeated_login_failures"))
+    for _ in range(4):
+        attempt()
+    assert alerts() == 0
+    attempt()
+    assert alerts() == 1
+    for _ in range(5):
+        attempt()
+    assert alerts() == 1
+    clock[0] += timedelta(minutes=61)
+    for _ in range(5):
+        attempt()
+    assert alerts() == 2
+    assert db.scalar(select(func.count()).select_from(SecurityOutbox)) == 2
+
+
+def test_failed_login_alerts_are_user_scoped_and_require_verified_email(db):
+    from services.account_security_service import record_failed_login
+    from models.security_model import SecurityEvent, SecurityOutbox
+    first, second, unverified = create_user(db), create_user(db), create_user(db)
+    unverified.is_email_verified = False
+    db.commit()
+    for user in (first, second):
+        for _ in range(3):
+            record_failed_login(db, user.id)
+        db.commit()
+    for _ in range(6):
+        record_failed_login(db, unverified.id)
+    db.commit()
+    assert db.scalar(select(func.count()).select_from(SecurityOutbox)) == 0
+    for _ in range(2):
+        record_failed_login(db, first.id)
+    db.commit()
+    alert = db.scalar(select(SecurityEvent).where(
+        SecurityEvent.event_type == "repeated_login_failures"))
+    assert alert.user_id == first.id
+    assert db.scalar(select(func.count()).select_from(SecurityOutbox)) == 1
