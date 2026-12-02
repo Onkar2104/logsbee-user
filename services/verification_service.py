@@ -500,10 +500,13 @@ class VerificationService:
                 if (
                     user.account is not None
                     and user.account.is_email_verified
+                    and user.account.registration_pending
+                    and user.is_active
                     and not user.account.is_active
                     and not user.account.is_deleted
                 ):
                     user.account.is_active = True
+                    user.account.registration_pending = False
 
             elif purpose == "phone_verification":
 
