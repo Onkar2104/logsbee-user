@@ -4,7 +4,7 @@ import secrets
 import uuid
 from datetime import datetime, timedelta, timezone
 from fastapi import HTTPException
-from sqlalchemy import select, update, func
+from sqlalchemy import select, update, func, or_
 from models.security_model import UserSession, SessionRefreshToken, SecurityEvent, SecurityOutbox, SecurityPreference
 from models.user_model import User
 from models.otp_verification_model import VerificationOTP
@@ -49,7 +49,7 @@ def notify_organization_admins(db, user, event_type):
         User.is_active.is_(True), User.is_deleted.is_(False),
         User.is_email_verified.is_(True), UserRole.is_system_role.is_(True),
         UserRole.is_deleted.is_(False), func.lower(UserRole.name) == "admin",
-        UserRole.account_id.is_(None),
+        or_(UserRole.account_id.is_(None), UserRole.account_id == user.account_id),
     ).order_by(User.id)).all()
     kind = "organization_" + event_type
     for admin in admins:
@@ -62,10 +62,11 @@ def notify_organization_admins(db, user, event_type):
             db.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
         recent = db.scalar(select(SecurityEvent.id).where(
             SecurityEvent.user_id == admin.id, SecurityEvent.event_type == kind,
+            SecurityEvent.device_label == str(user.account_id),
             SecurityEvent.created_at >= now_utc() - timedelta(hours=1),
         ).limit(1))
         if recent is None:
-            event(db, admin.id, kind, "failed", notify=True)
+            event(db, admin.id, kind, "failed", device=str(user.account_id), notify=True)
 
 def record_failed_login(db, user_id):
     """Serialize per-user alerts; callers own commit and response."""
