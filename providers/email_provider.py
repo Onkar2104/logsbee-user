@@ -40,7 +40,22 @@ class EmailProvider:
             )
 
     @staticmethod
-    def _send_using_mailjet(to_email: str, otp: str) -> None:
+    def send_security_alert(to_email: str, label: str, event_time: str) -> None:
+        brand = settings.email_brand_name
+        subject = f"{brand} security alert: {label}"
+        body = f"Hello,\n\n{label} on your account at {event_time}.\n\nIf you did not perform this action, recover your account and review active sessions.\n\nRegards,\n{brand} Team"
+        html = f'<html><body style="font-family:Arial;color:#19263d"><img src="cid:{LOGO_CID}" width="44" height="44" alt=""><h1>{escape(brand)} security alert</h1><h2>{escape(label)}</h2><p>{escape(event_time)}</p><p>If you did not perform this action, recover your account and review active sessions.</p></body></html>'
+        notice = (subject, body, html)
+        provider = settings.email_provider.strip().lower()
+        if provider == "mailjet":
+            EmailProvider._send_using_mailjet(to_email, "", notice=notice)
+        elif provider == "smtp":
+            EmailProvider._send_using_gmail(to_email, "", notice=notice)
+        else:
+            raise RuntimeError("Unsupported email provider")
+
+    @staticmethod
+    def _send_using_mailjet(to_email: str, otp: str, notice=None) -> None:
         missing_settings = [
             env_name
             for env_name, value in (
@@ -86,6 +101,8 @@ Regards,
         }
 
         payload['Messages'][0]['HTMLPart'] = _otp_html(otp)
+        if notice:
+            payload['Messages'][0].update(Subject=notice[0], TextPart=notice[1], HTMLPart=notice[2])
         payload['Messages'][0]['InlinedAttachments'] = [{
             'ContentType': 'image/png', 'Filename': 'docsbee-logo.png',
             'ContentID': LOGO_CID, 'Base64Content': base64.b64encode(LOGO_PATH.read_bytes()).decode('ascii'),
@@ -107,9 +124,8 @@ Regards,
                 # (for example invalid API key or sender authorization).
                 # Never log request headers, API keys, or OTP contents.
                 logger.error(
-                    "Mailjet rejected OTP email: status=%s response=%s",
+                    "Mailjet rejected email: status=%s",
                     response.status_code,
-                    response.text[:1000],
                 )
                 response.raise_for_status()
 
@@ -123,7 +139,7 @@ Regards,
             raise RuntimeError("Mailjet email delivery request failed") from exc
 
     @staticmethod
-    def _send_using_gmail(to_email: str, otp: str) -> None:
+    def _send_using_gmail(to_email: str, otp: str, notice=None) -> None:
         if not settings.gmail_address or not settings.gmail_app_password:
             raise RuntimeError("Gmail SMTP is not configured")
 
@@ -147,7 +163,10 @@ Regards,
 """
         )
 
-        message.add_alternative(_otp_html(otp), subtype='html')
+        if notice:
+            message.replace_header('Subject', notice[0])
+            message.set_content(notice[1])
+        message.add_alternative(notice[2] if notice else _otp_html(otp), subtype='html')
         message.get_payload()[-1].add_related(LOGO_PATH.read_bytes(), maintype='image', subtype='png', cid=f'<{LOGO_CID}>', disposition='inline', filename='docsbee-logo.png')
 
         if settings.smtp_port == 465:

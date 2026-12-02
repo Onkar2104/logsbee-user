@@ -38,7 +38,7 @@ class ForgotPasswordService:
             )
         }
 
-        user = UserRepository.get_by_email(db, email)
+        user = UserRepository.get_by_email(db, email.strip().lower())
 
         if not eligible(user):
             return generic_response
@@ -94,7 +94,7 @@ class ForgotPasswordService:
         otp: str,
         new_password: str,
     ):
-        user = UserRepository.get_by_email(db, email)
+        user = UserRepository.get_by_email(db, email.strip().lower())
 
         if user:
             user = lock_user(db, user.id)
@@ -114,6 +114,7 @@ class ForgotPasswordService:
                     PasswordResetOTP.consumed_at.is_(None),
                 )
                 .order_by(PasswordResetOTP.created_at.desc())
+                .limit(1)
                 .with_for_update()
                 .first()
             )

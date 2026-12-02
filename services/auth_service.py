@@ -60,7 +60,7 @@ class LoginService:
 
         user = UserRepository.get_by_email(
             db,
-            email,
+            email.strip().lower(),
         )
 
         if (
