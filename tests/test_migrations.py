@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from migrations.schema_0001 import Base as Baseline
 
 ROOT = Path(__file__).resolve().parents[1]
-HEAD = "0003_account_security"
+HEAD = "0004_registration_pending"
 TABLES = set(Baseline.metadata.tables)
 
 
@@ -78,6 +78,8 @@ def assert_head(url, engine):
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD
     inspector = sa.inspect(engine)
     assert set(inspector.get_table_names()) == TABLES | {"alembic_version", "user_sessions", "session_refresh_tokens", "user_security_events", "security_notification_outbox", "user_security_preferences"}
+    with engine.connect() as conn:
+        assert conn.scalar(sa.text("SELECT COUNT(*) FROM accounts WHERE registration_pending = TRUE")) == 0
     cols = {c["name"]: c for c in inspector.get_columns("users")}
     for name in ("is_active", "session_version"):
         assert cols[name]["nullable"] is False
