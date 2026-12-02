@@ -18,6 +18,7 @@ from models.otp_verification_model import VerificationOTP
 from models.password_reset_otp_model import PasswordResetOTP
 from models.password_history_model import PasswordHistory
 from models.user_settings_model import UserSettings
+import models.security_model
 
 from routers.internal_reminder_router import router as internal_reminder_router
 from routers.user_router import router as user_router

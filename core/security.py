@@ -22,7 +22,7 @@ def verify_password(
         hashed_password,
     )
 
-def create_access_token(user_id: str, session_version: int = 0) -> str:
+def create_access_token(user_id: str, session_version: int = 0, session_id: str | None = None) -> str:
     now = datetime.now(timezone.utc)
 
     payload = {
@@ -35,6 +35,9 @@ def create_access_token(user_id: str, session_version: int = 0) -> str:
             minutes=settings.access_token_expire_minutes
         ),
     }
+
+    if session_id is not None:
+        payload["sid"] = session_id
 
     return jwt.encode(
         payload,

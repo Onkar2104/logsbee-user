@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from core.database import get_db
 from core.security import decode_token
 from repositories.user_repository import UserRepository
+from services.account_security_service import validate_session
 
 
 security = HTTPBearer()
@@ -47,4 +48,6 @@ def get_current_user(
                 detail="This account is inactive.",
             )
 
+    if payload.get('sid') is not None:
+        validate_session(db, user, payload['sid'])
     return user

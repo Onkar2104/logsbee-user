@@ -37,6 +37,12 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
 
+    # Enable only after same-site browser cookie deployment is verified.
+    security_browser_sessions_enabled: bool = False
+    security_cookie_secure: bool = True
+    security_allowed_origins: str = ""
+    security_activity_retention_days: int = 90
+
     # Comma-separated browser origins allowed to call this API.
     cors_origins: str = ""
 
