@@ -571,3 +571,38 @@ def test_email_recovery_rejects_suspended_organization(db, monkeypatch):
         recovery.recover_email(db, user.email, "SyntheticRecovery2026!")
     assert exc.value.status_code == 403
     send.assert_not_called()
+
+
+def test_email_recovery_http_contract(db, monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "sqlite://")
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from slowapi import _rate_limit_exceeded_handler
+    from slowapi.errors import RateLimitExceeded
+    from core.limiter import limiter
+    from routers import verification_router as routes
+    from unittest.mock import Mock
+    app = FastAPI()
+    app.state.limiter = limiter
+    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.include_router(routes.router)
+    app.dependency_overrides[routes.get_db] = lambda: db
+    recovery = Mock(return_value={"next_step": "email_verification", "message": "Code sent"})
+    monkeypatch.setattr(routes, "recover_email", recovery)
+    # Isolate this contract test from global limiter state.
+    monkeypatch.setattr(limiter, "enabled", False)
+    with TestClient(app) as client:
+        url = "/api/users/verification/recover"
+        payload = {"email": "sample@example.com", "password": "SyntheticRecovery2026!"}
+        response = client.post(url, json=payload)
+        assert response.status_code == 200
+        assert response.headers["cache-control"] == "no-store"
+        assert "set-cookie" not in response.headers
+        assert response.json() == {"next_step": "email_verification", "message": "Code sent"}
+        recovery.assert_called_once_with(db, payload["email"], payload["password"], None)
+        for invalid in ({"email": "invalid"}, {"password": ""}, {"otp": "12345"}, {"otp": "abcdef"}):
+            assert client.post(url, json={**payload, **invalid}).status_code == 422
+        assert recovery.call_count == 1
+        recovery.side_effect = HTTPException(401, "Invalid email or password")
+        assert client.post(url, json=payload).status_code == 401
+        assert recovery.call_count == 2
