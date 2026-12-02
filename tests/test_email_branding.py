@@ -21,6 +21,8 @@ def test_otp_email_branding(monkeypatch):
     assert message["Subject"] == "Your DocsBee verification code"
     assert "DocsBee Team" in message["TextPart"]
     assert "123456" in message["TextPart"]
+    assert "cid:docsbee-logo" in message["HTMLPart"]
+    assert message["InlinedAttachments"][0]["ContentID"] == "docsbee-logo"
 
     monkeypatch.setattr(config, "gmail_address", "sender@example.invalid")
     monkeypatch.setattr(config, "gmail_app_password", "test-password")
@@ -31,5 +33,8 @@ def test_otp_email_branding(monkeypatch):
     message = smtp_ssl.return_value.__enter__.return_value.send_message.call_args.args[0]
     assert message["From"].addresses[0].display_name == "DocsBee Team"
     assert message["Subject"] == "Your DocsBee verification code"
-    assert "DocsBee Team" in message.get_content()
-    assert "123456" in message.get_content()
+    assert "DocsBee Team" in message.get_body(preferencelist=("plain",)).get_content()
+    assert "123456" in message.get_body(preferencelist=("plain",)).get_content()
+
+    assert "cid:docsbee-logo" in message.get_body(preferencelist=("html",)).get_content()
+    assert any(part.get("Content-ID") == "<docsbee-logo>" and part.get_content_type() == "image/png" for part in message.walk())
