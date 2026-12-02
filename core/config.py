@@ -47,6 +47,7 @@ class Settings(BaseSettings):
     security_allowed_origins: str = ""
     security_activity_retention_days: int = Field(default=90, gt=0)
     security_notification_worker_enabled: bool = False
+    organization_security_alerts_enabled: bool = False
 
     # Comma-separated browser origins allowed to call this API.
     cors_origins: str = ""
