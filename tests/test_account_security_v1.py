@@ -518,3 +518,56 @@ def test_email_recovery_otp_does_not_create_session(db, monkeypatch):
     assert set(result) == {"next_step", "message"}
     verify.assert_called_once_with(db, user.id, "email", "123456", purpose="email_verification")
     assert db.scalar(select(func.count()).select_from(UserSession)) == 0
+
+
+@pytest.mark.parametrize("pending,active,deleted,expected", [
+    (True, False, False, True),
+    (False, False, False, False),
+    (True, False, True, False),
+    (True, True, False, True),
+])
+def test_email_verification_organization_activation(db, monkeypatch, pending, active, deleted, expected):
+    from models.account_model import Account
+    from models.otp_verification_model import VerificationOTP
+    from services.verification_service import VerificationService, utc_now
+    from core.config import settings
+    monkeypatch.setattr(settings, "otp_hash_secret", "synthetic-verification-test-only-secret")
+    user = create_user(db)
+    account = Account(name="Synthetic organization", is_email_verified=True,
+                      registration_pending=pending, is_active=active, is_deleted=deleted)
+    db.add(account)
+    db.flush()
+    user.account_id = account.account_id
+    user.is_email_verified = False
+    now = utc_now()
+    db.add(VerificationOTP(user_id=user.id, channel="email", purpose="email_verification",
+        otp_hash=VerificationService._hash_otp(user.id, "email", "123456", "email_verification"),
+        created_at=now, expires_at=now+timedelta(minutes=5), attempts=0))
+    db.commit()
+    VerificationService.verify_otp(db, user.id, "email", "123456")
+    db.refresh(account)
+    assert account.is_active is expected
+    if pending and not active and not deleted:
+        assert not account.registration_pending
+
+
+def test_email_recovery_rejects_suspended_organization(db, monkeypatch):
+    from models.account_model import Account
+    from core.security import hash_password
+    from services import email_verification_recovery as recovery
+    from unittest.mock import Mock
+    user = create_user(db)
+    account = Account(name="Suspended test organization", is_active=False,
+                      registration_pending=False, is_email_verified=True)
+    db.add(account)
+    db.flush()
+    user.account_id = account.account_id
+    user.is_email_verified = False
+    user.password_hash = hash_password("SyntheticRecovery2026!")
+    db.commit()
+    send = Mock()
+    monkeypatch.setattr(recovery.VerificationService, "send_otp", send)
+    with pytest.raises(HTTPException) as exc:
+        recovery.recover_email(db, user.email, "SyntheticRecovery2026!")
+    assert exc.value.status_code == 403
+    send.assert_not_called()
