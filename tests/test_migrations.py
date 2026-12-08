@@ -81,6 +81,7 @@ def assert_head(url, engine):
     assert set(inspector.get_table_names()) == TABLES | {"alembic_version", "user_sessions", "session_refresh_tokens", "user_security_events", "security_notification_outbox", "user_security_preferences"}
     assert not {"email", "contact", "is_email_verified"} & {c["name"] for c in inspector.get_columns("accounts")}
     account_cols = {c["name"] for c in inspector.get_columns("accounts")}
+    assert "registration_pending" not in account_cols
     assert {"normalized_name", "registration_expires_at", "registration_status", "registration_expired_at", "registration_reminder_status", "registration_reminder_attempts", "registration_reminder_sent_at", "registration_reminder_next_attempt_at", "registration_reminder_last_error"} <= account_cols
     indexes = inspector.get_indexes("accounts")
     assert any(index["name"] == "uq_accounts_normalized_name" and index["unique"] for index in indexes)
@@ -133,6 +134,90 @@ def test_legacy_database_preserves_all_rows_and_backfills(sqlite_url):
     engine = sa.create_engine(sqlite_url)
     try:
         legacy_scenario(sqlite_url, engine)
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("starting_revision", ["0003_account_security", "0004_simplify_account_registration", "0004_registration_pending"])
+def test_each_historical_branch_upgrades_to_single_head(sqlite_url, starting_revision):
+    engine = sa.create_engine(sqlite_url)
+    try:
+        seed_legacy(engine)
+        cli(sqlite_url, "upgrade", starting_revision)
+        cli(sqlite_url, "upgrade", "head")
+        assert_head(sqlite_url, engine)
+        with engine.connect() as conn:
+            assert conn.execute(sa.text("SELECT COUNT(*) FROM alembic_version")).scalar_one() == 1
+    finally:
+        engine.dispose()
+
+
+def test_pending_flag_is_consumed_only_for_explicit_pending_registration(sqlite_url):
+    engine = sa.create_engine(sqlite_url)
+    try:
+        seed_legacy(engine)
+        cli(sqlite_url, "upgrade", "0004_registration_pending")
+        accounts = Baseline.metadata.tables["accounts"]
+        with engine.begin() as conn:
+            account_id = conn.execute(sa.select(accounts.c.account_id)).scalar_one()
+            conn.execute(sa.text("UPDATE accounts SET is_active = FALSE, registration_pending = TRUE WHERE account_id = :id"), {"id": account_id.hex})
+            conn.execute(sa.text("UPDATE users SET is_email_verified = FALSE, is_active = FALSE WHERE account_id = :id AND is_deleted = FALSE"), {"id": account_id.hex})
+        cli(sqlite_url, "upgrade", "head")
+        with engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT registration_status, registration_expires_at FROM accounts WHERE account_id = :id"), {"id": account_id.hex}).one()
+            assert row.registration_status == "pending"
+            assert row.registration_expires_at is not None
+            assert conn.execute(sa.text("SELECT COUNT(*) FROM users WHERE account_id = :id AND is_active = FALSE AND is_deleted = FALSE"), {"id": account_id.hex}).scalar_one() == 1
+    finally:
+        engine.dispose()
+
+
+def test_inactive_organization_without_pending_marker_is_not_reclassified(sqlite_url):
+    engine = sa.create_engine(sqlite_url)
+    try:
+        seed_legacy(engine)
+        cli(sqlite_url, "upgrade", "0004_registration_pending")
+        with engine.begin() as conn:
+            account_id = conn.execute(sa.text("SELECT account_id FROM accounts")).scalar_one()
+            conn.execute(sa.text("UPDATE accounts SET is_active = FALSE, registration_pending = FALSE WHERE account_id = :id"), {"id": account_id})
+        cli(sqlite_url, "upgrade", "head")
+        with engine.connect() as conn:
+            row = conn.execute(sa.text("SELECT registration_status, registration_expires_at, normalized_name FROM accounts")).one()
+            assert row.registration_status == "legacy"
+            assert row.registration_expires_at is None
+            assert row.normalized_name is not None
+    finally:
+        engine.dispose()
+
+
+def test_migration_retry_after_final_marker_drop_completes_remaining_indexes(sqlite_url):
+    engine = sa.create_engine(sqlite_url)
+    try:
+        seed_legacy(engine)
+        cli(sqlite_url, "upgrade", "0004_registration_pending")
+        cli(sqlite_url, "upgrade", "0004_simplify_account_registration")
+        accounts = Baseline.metadata.tables["accounts"]
+        additions = {
+            "normalized_name": "VARCHAR(512)",
+            "registration_expires_at": "DATETIME",
+            "registration_status": "VARCHAR(20)",
+            "registration_expired_at": "DATETIME",
+            "registration_reminder_status": "VARCHAR(20)",
+            "registration_reminder_attempts": "INTEGER NOT NULL DEFAULT 0",
+            "registration_reminder_sent_at": "DATETIME",
+            "registration_reminder_next_attempt_at": "DATETIME",
+            "registration_reminder_last_error": "VARCHAR(40)",
+        }
+        with engine.begin() as conn:
+            account_id = conn.execute(sa.select(accounts.c.account_id)).scalar_one()
+            existing_columns = {column["name"] for column in sa.inspect(conn).get_columns("accounts")}
+            for name, sql_type in additions.items():
+                if name not in existing_columns:
+                    conn.execute(sa.text(f"ALTER TABLE accounts ADD COLUMN {name} {sql_type}"))
+            conn.execute(sa.text("UPDATE accounts SET normalized_name='migration test', registration_status='verified' WHERE account_id=:id"), {"id": account_id.hex})
+            conn.execute(sa.text("ALTER TABLE accounts DROP COLUMN registration_pending"))
+        cli(sqlite_url, "upgrade", "head")
+        assert_head(sqlite_url, engine)
     finally:
         engine.dispose()
 
@@ -203,8 +288,13 @@ def test_normalized_name_conflicts_block_migration_without_losing_rows(sqlite_ur
         assert "Unresolved normalized organization-name conflicts" in cli(sqlite_url, "upgrade", "head", success=False)
         with engine.connect() as conn:
             assert conn.execute(sa.select(sa.func.count()).select_from(accounts)).scalar_one() == 2
-            # Earlier migrations may be committed; the failing revision must not be recorded.
-            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0004_simplify_account_registration"
+            # The conflict check precedes destructive drops even on MySQL, where
+            # earlier DDL may have committed independently.
+            columns = {column["name"] for column in sa.inspect(conn).get_columns("accounts")}
+            assert {"email", "contact", "is_email_verified"} <= columns
+            revisions = set(conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalars())
+            assert "0005_organization_name_reservations" not in revisions
+            assert revisions and revisions <= {"0004_simplify_account_registration", "0004_registration_pending"}
         columns = {column["name"] for column in sa.inspect(engine).get_columns("accounts")}
         assert "normalized_name" not in columns
     finally:
