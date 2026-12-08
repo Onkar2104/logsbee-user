@@ -2,7 +2,7 @@ name: Identity security notifications
 
 on:
   schedule:
-    - cron: '2 * * * *'
+    - cron: '*/10 * * * *'
   workflow_dispatch:
     inputs:
       mode:
@@ -25,7 +25,7 @@ concurrency:
 jobs:
   worker:
     # Manual dispatch always reaches validation on main; disabled schedules stay cheap.
-    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.SECURITY_CRON_ACTIVE == 'true' && vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true')) }}
+    if: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && vars.SECURITY_CRON_ACTIVE == 'true' && (vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true' || vars.REGISTRATION_CLEANUP_ENABLED == 'true' || vars.REGISTRATION_EXPIRATION_REMINDER_ENABLED == 'true'))) }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     environment: identity-security-cron
@@ -44,8 +44,8 @@ jobs:
           CRON_MODE: ${{ github.event.inputs.mode || 'apply' }}
           CRON_MANUAL: ${{ vars.SECURITY_CRON_MANUAL_ENABLED }}
           CRON_ACTIVE: ${{ vars.SECURITY_CRON_ACTIVE }}
-          CRON_WORKER: ${{ vars.SECURITY_NOTIFICATION_WORKER_ENABLED }}
-          CRON_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER }}
+          CRON_WORKER: ${{ vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true' || vars.REGISTRATION_CLEANUP_ENABLED == 'true' || vars.REGISTRATION_EXPIRATION_REMINDER_ENABLED == 'true' }}
+          CRON_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER || 'mailjet' }}
           CRON_RETENTION: ${{ vars.SECURITY_ACTIVITY_RETENTION_DAYS || '90' }}
         run: python -m services.security_cron_guard
       - name: Install dependencies
@@ -54,7 +54,7 @@ jobs:
         env:
           DATABASE_URL: ${{ secrets.SECURITY_CRON_DATABASE_URL }}
           JWT_SECRET_KEY: ${{ secrets.SECURITY_CRON_JWT_SECRET_KEY }}
-          EMAIL_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER }}
+          EMAIL_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER || 'mailjet' }}
           EMAIL_BRAND_NAME: DocsBee
           MAILJET_APIKEY_PUBLIC: ${{ secrets.SECURITY_CRON_MAILJET_APIKEY_PUBLIC }}
           MAILJET_APIKEY_PRIVATE: ${{ secrets.SECURITY_CRON_MAILJET_APIKEY_PRIVATE }}
@@ -65,6 +65,10 @@ jobs:
           SMTP_PORT: ${{ vars.SECURITY_CRON_SMTP_PORT || '465' }}
           SECURITY_ACTIVITY_RETENTION_DAYS: ${{ vars.SECURITY_ACTIVITY_RETENTION_DAYS || '90' }}
           SECURITY_NOTIFICATION_WORKER_ENABLED: ${{ vars.SECURITY_NOTIFICATION_WORKER_ENABLED || 'false' }}
+          REGISTRATION_RESERVATION_HOURS: ${{ vars.REGISTRATION_RESERVATION_HOURS || '24' }}
+          REGISTRATION_CLEANUP_ENABLED: ${{ vars.REGISTRATION_CLEANUP_ENABLED || 'false' }}
+          REGISTRATION_EXPIRATION_REMINDER_ENABLED: ${{ vars.REGISTRATION_EXPIRATION_REMINDER_ENABLED || 'false' }}
+          REGISTRATION_EXPIRATION_REMINDER_MINUTES: ${{ vars.REGISTRATION_EXPIRATION_REMINDER_MINUTES || '60' }}
           MODE: ${{ github.event.inputs.mode || 'apply' }}
         shell: bash
         run: |
@@ -72,7 +76,7 @@ jobs:
           # Refuse a local/SQLite URL or an unspecified database.
           python -c 'import os; from sqlalchemy.engine import make_url; u=make_url(os.environ["DATABASE_URL"]); assert u.get_backend_name() in ("postgres", "postgresql") and u.host and u.database and u.host not in ("localhost", "127.0.0.1"), "External production PostgreSQL URL required"'
           # Validate provider credentials before any apply-mode database work.
-          if [ "$MODE" = apply ]; then
+          if [ "$MODE" = apply ] && { [ "$SECURITY_NOTIFICATION_WORKER_ENABLED" = "true" ] || [ "$REGISTRATION_EXPIRATION_REMINDER_ENABLED" = "true" ]; }; then
             python -c 'from providers.email_provider import EmailProvider; from core.config import settings; from providers.email_provider import email_configuration_issues; issues=email_configuration_issues(); assert not issues, "Email provider configuration incomplete"'
           fi
           python -m alembic current --check-heads

@@ -28,15 +28,30 @@ Configure Actions repository variables:
 - SECURITY_CRON_ACTIVE=false
 - SECURITY_CRON_MANUAL_ENABLED=false
 - SECURITY_NOTIFICATION_WORKER_ENABLED=false
+- REGISTRATION_CLEANUP_ENABLED=false
+- REGISTRATION_EXPIRATION_REMINDER_ENABLED=false
+- REGISTRATION_RESERVATION_HOURS=24
+- REGISTRATION_EXPIRATION_REMINDER_MINUTES=60
 - SECURITY_ACTIVITY_RETENTION_DAYS=90
 - SECURITY_CRON_EMAIL_PROVIDER=mailjet (or smtp; optionally SECURITY_CRON_SMTP_HOST and SECURITY_CRON_SMTP_PORT)
 
-Enable only manual dry-run first by setting SECURITY_CRON_MANUAL_ENABLED=true. Dispatch mode dry-run on main and verify output. It does not send mail or delete data. Verify actual retention candidates and test delivery against disposable records before approving apply. Dispatch lock-test on main while the worker is idle. It checks PostgreSQL advisory lock contention across independent connections, survival across commit and release/reacquisition; it sends no mail and changes no records. Manual runs on main now report configuration values and fail explicitly before dependency installation or database access if invalid; disabled schedules still skip. Enable SECURITY_NOTIFICATION_WORKER_ENABLED=true only after approval; dispatch apply and verify results. Finally enable SECURITY_CRON_ACTIVE=true only after approving the runner budget.
+Enable only manual dry-run first by setting SECURITY_CRON_MANUAL_ENABLED=true. Dispatch mode dry-run on main and verify output. It does not send mail or change rows. Verify actual retention and registration candidates before approving apply. Dispatch lock-test on main while the worker is idle. It checks PostgreSQL advisory lock contention across independent connections, survival across commit and release/reacquisition; it sends no mail and changes no records. Manual runs on main now report configuration values and fail explicitly before dependency installation or database access if invalid; disabled schedules still skip. Enable each worker flag only after approval, then dispatch apply and verify results. Finally enable SECURITY_CRON_ACTIVE=true only after approving the runner budget.
 
 ## Schedule and free allowance
 
-Default UTC schedule is minute 2 of every hour (720 runs per 30 days). GitHub schedules may be delayed or dropped. This reduces runner invocations by 91.7% compared with the former five-minute schedule, but is not guaranteed free. Budget for rounded runner duration, existing DocsBee workflows and other repository usage. Set a zero additional-spend budget with stop usage where supported. No paid service is provisioned. Scheduling remains opt-in.
+Default UTC schedule is every 10 minutes (4,320 runs per 30 days). GitHub schedules may be delayed or dropped. Budget for rounded runner duration, existing DocsBee workflows and other repository usage. Set a zero additional-spend budget with stop usage where supported. No paid service is provisioned. Scheduling remains opt-in.
 
 ## Stop and monitor
 
-Set SECURITY_CRON_ACTIVE=false and SECURITY_CRON_MANUAL_ENABLED=false and SECURITY_NOTIFICATION_WORKER_ENABLED=false to stop future workflow runs. Running jobs may complete. Local CLI flags are independent; disable local workers separately. Monitor GitHub job summaries and email provider delivery logs. Database advisory locks prevent overlapping worker cycles, but provider acceptance followed by a crash before database commit can still lead to redelivery; exactly-once external delivery is not guaranteed. Never run through a transaction-pooling connection.
+Set SECURITY_CRON_ACTIVE=false and SECURITY_CRON_MANUAL_ENABLED=false and all worker flags to false to stop future workflow runs. Running jobs may complete. Local CLI flags are independent; disable local workers separately. Monitor GitHub job summaries and email provider delivery logs. Database advisory locks prevent overlapping worker cycles, but provider acceptance followed by a crash before database commit can still lead to redelivery; exactly-once external delivery is not guaranteed. Never run through a transaction-pooling connection.
+
+Manual registration job commands (after pointing `DATABASE_URL` to a disposable local/test database):
+
+```powershell
+$env:REGISTRATION_CLEANUP_ENABLED = 'true'
+$env:REGISTRATION_EXPIRATION_REMINDER_ENABLED = 'true'
+python -m services.security_notification_worker --dry-run
+python -m services.security_notification_worker
+```
+
+Dry-run reports eligible registrations and reminders without sending email or changing rows. Apply uses the shared PostgreSQL advisory lock. Production CRON remains disabled during development.

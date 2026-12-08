@@ -11,6 +11,10 @@ from models.user_model import User
 from models import register_all
 from services.account_security_service import now_utc
 from providers.email_provider import EmailProvider
+from services.pending_registration_cleanup import (
+    release_expired_registration_names,
+    send_registration_expiration_reminders,
+)
 
 log = logging.getLogger(__name__)
 LABELS = {
@@ -27,9 +31,22 @@ LABELS = {
 def run_cycle(db, *, limit=25, dry_run=False):
     now = now_utc()
     cutoff = now - timedelta(days=settings.security_activity_retention_days)
+    reservation_result = (
+        release_expired_registration_names(db, now, dry_run=dry_run)
+        if settings.registration_cleanup_enabled
+        else {"expired_registrations": 0, "cleanup_conflicts": 0}
+    )
+    reminder_result = (
+        send_registration_expiration_reminders(db, now, dry_run=dry_run)
+        if settings.registration_expiration_reminder_enabled
+        else {"reminders_due": 0, "reminders_sent": 0, "reminders_failed": 0}
+    )
+    security_enabled = settings.security_notification_worker_enabled
     pending = select(SecurityOutbox.id).where(SecurityOutbox.delivery_status == "pending", SecurityOutbox.next_attempt_at <= now).order_by(SecurityOutbox.next_attempt_at).limit(limit)
     if dry_run:
-        return {"pending": len(list(db.scalars(pending))), "dry_run": True}
+        return {"pending": len(list(db.scalars(pending))) if security_enabled else 0, **reservation_result, **reminder_result, "dry_run": True}
+    if not security_enabled:
+        return {**reservation_result, **reminder_result}
     sent = failed = skipped = 0
     for _ in range(limit):
         row = db.scalar(select(SecurityOutbox).where(SecurityOutbox.delivery_status=="pending", SecurityOutbox.next_attempt_at<=now_utc()).order_by(SecurityOutbox.next_attempt_at).limit(1).with_for_update(skip_locked=True))
@@ -63,14 +80,14 @@ def run_cycle(db, *, limit=25, dry_run=False):
     db.execute(delete(SessionRefreshToken).where(SessionRefreshToken.session_id.in_(expired)))
     db.execute(delete(UserSession).where(UserSession.expires_at < cutoff))
     db.commit()
-    return {"sent": sent, "failed": failed, "skipped": skipped, "expired_events": deleted}
+    return {"sent": sent, "failed": failed, "skipped": skipped, "expired_events": deleted, **reservation_result, **reminder_result}
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
-    if not settings.security_notification_worker_enabled and not args.dry_run:
-        print("Security worker disabled")
+    if not any((settings.security_notification_worker_enabled, settings.registration_cleanup_enabled, settings.registration_expiration_reminder_enabled)) and not args.dry_run:
+        print("Scheduled worker disabled")
         return
     with security_worker_lock(engine) as connection:
         if connection is None:
@@ -81,7 +98,7 @@ def main():
         with SessionLocal(bind=connection) as db:
             result = run_cycle(db, dry_run=args.dry_run)
             print(result)
-            if result.get("failed", 0):
+            if result.get("failed", 0) or result.get("reminders_failed", 0):
                 raise SystemExit(1)
 
 if __name__ == "__main__":

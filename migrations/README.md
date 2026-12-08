@@ -73,21 +73,19 @@ Account Admins and Platform Super Admins retain their administrative bypass. Cus
 
 ## Public VoiceDocs organization registration
 
-- `POST /api/accounts/register` is the public endpoint for creating an organization and its initial Account Admin.
-- The organization email is verified first through `POST /api/accounts/register/verify-account-email` with `{"account_id":"...","otp":"123456"}`.
-- Only after organization email verification, the backend sends the Admin email OTP. The Admin verifies it through `POST /api/users/{user_id}/verification/email` with `{"otp":"123456"}`.
-- `POST /api/accounts/register/resend-otp` accepts `account_id` and `verification_type` (`account` or `admin`) to resend the appropriate OTP. Admin OTP resend is blocked until the organization email is verified.
-- The organization is activated only after both `accounts.is_email_verified` and `users.is_email_verified` are true. Existing `accounts.is_active` remains false until the second verification succeeds.
-- The `accounts.is_email_verified` column is added by `migrations/004_account_email_verification_mysql.sql`. Existing organizations receive the default value `1` (already verified); new public registrations explicitly set it to `0`.
-- Account users cannot access VoiceDocs until both email verifications are complete. OTP expiry, attempt limits, resend cooldown, and rate limits use the existing verification configuration.
+- `POST /api/accounts/register` creates an organization using its name and generated unique ID, then creates its initial Account Admin.
+- Only the Admin email is verified, through `POST /api/users/{user_id}/verification/email` with `{"otp":"123456"}`. The organization becomes active when that verification succeeds.
+- `POST /api/accounts/register/resend-otp` accepts the pending `account_id` and `verification_type: "admin"` to resend the Admin OTP.
+- OTP expiry, attempt limits, resend cooldown, rate limits, administrator contact number, and existing account security controls remain in effect.
+- Alembic revision `0004_simplify_account_registration` permanently drops organization email, contact, and organization-email-verification columns and any indexes on those fields. Existing organization/user IDs, users, permissions, and business records are preserved. Removed contact data cannot be restored by downgrade.
 
-For an existing MySQL database, back up the database and run this migration once before deploying the updated backend:
+For each existing identity database, back it up and verify the revision against a disposable copy first. Configure `DATABASE_URL` for that database, then run:
 
 ```bash
-mysql -u YOUR_DB_USER -p YOUR_DATABASE < migrations/004_account_email_verification_mysql.sql
+python -m alembic upgrade head
 ```
 
-For a new database, the SQLAlchemy model creates the column through `Base.metadata.create_all()`; do not run this migration if the column already exists.
+Deploy the updated Logsbee User service only after the migration completes. Never point this command at production until the approved production deployment window and backup are in place.
 
 
 ## Phase 3: Dedicated user settings and 2FA
@@ -107,3 +105,20 @@ mysql -u YOUR_DB_USER -p YOUR_DATABASE < migrations/005_user_settings_mysql.sql
 The migration creates one settings row per existing user, copies the previous `users.is_two_factor_authenticated` value into `user_settings.two_factor_enabled`, and removes the old column. The application continues exposing `is_two_factor_authenticated` in the user profile response as a compatibility property backed by the settings table.
 
 For a new database, `Base.metadata.create_all()` creates `user_settings` from the imported model.
+
+## Organization-name reservations and expiration (revision `0005`)
+
+The next Alembic revision normalizes organization names with Unicode NFKC, collapsed whitespace, and Unicode case folding. Normalized names are unique. Existing normalized duplicates stop the migration before the new constraint is installed; run the read-only preflight against a local or isolated copy and resolve every reported account ID manually:
+
+```bash
+python -m services.organization_name_preflight
+```
+
+Apply `python -m alembic upgrade head` to that isolated copy and verify preserved IDs, memberships, permissions, and business rows. Revision `0005` backfills verified organizations as permanent name holders. Only clearly single-user, unverified organizations become 24-hour pending reservations; ambiguous legacy accounts retain their names for manual review. Downgrade is intentionally blocked because it would remove reservation and normalized-name state.
+
+New registrations reserve their name for 24 hours while the administrator verifies their email. Expiration cleanup is disabled by default. After review and deployment, enable `REGISTRATION_CLEANUP_ENABLED=true` on the scheduled worker to soft-delete the pending account and administrator, archive the administrator email to an invalid address, invalidate verification OTPs, and release the normalized name. No rows are physically deleted. Cleanup reports accounts with related records for manual review. `REGISTRATION_EXPIRATION_REMINDER_ENABLED=true` sends one reminder in the configured final window; keep both flags disabled until mail delivery and cron access are configured.
+
+The browser stores only pending account/admin IDs, organization name, administrator email, and reservation expiry in local storage. It never stores the password or OTP. A verification link can restore status from the API, and the UI checks the server again at expiry. Organization admins can rename their organization from Profile & Settings; the organization ID stays unchanged.
+
+
+Alembic recovery note: revisions 004_simplify_account_registration and 004_registration_pending are preserved as sibling revisions from 003_account_security. Revision 005_organization_name_reservations merges both into the single final head. The registration_pending flag is carried until 0005 completes its verified backfill, then removed. The 0004 DDL and 0005 column/index operations inspect the existing schema to permit reviewed retries after partially committed MySQL DDL. Use python -m alembic heads to confirm the graph has one head.

@@ -13,6 +13,8 @@ from sqlalchemy import select
 from core.config import settings
 
 from models.otp_verification_model import VerificationOTP
+from models.account_model import Account
+from models.user_model import User
 
 from providers.email_provider import EmailProvider, delivery_failure_reason
 from services.account_security_service import lock_user
@@ -35,9 +37,33 @@ def utc_now() -> datetime:
 class VerificationService:
 
     ALLOWED_PURPOSES = {
-        "email": {"email_verification", "account_email_verification", "login_2fa", "two_factor_activation", "password_change", "two_factor_change"},
+        "email": {"email_verification", "login_2fa", "two_factor_activation", "password_change", "two_factor_change"},
         "whatsapp": {"phone_verification"},
     }
+
+    @staticmethod
+    def _lock_registration_account(db: Session, user_id, purpose: str):
+        if purpose != "email_verification":
+            return
+        account_id = db.scalar(select(User.account_id).where(User.id == user_id))
+        if account_id is not None:
+            db.execute(
+                select(Account.account_id)
+                .where(Account.account_id == account_id)
+                .with_for_update()
+            ).scalar_one_or_none()
+
+    @staticmethod
+    def _ensure_registration_not_expired(user, now):
+        account = user.account
+        if account is None or account.registration_status != "pending":
+            if account is not None and account.registration_status == "expired":
+                raise HTTPException(status_code=410, detail="Registration expired. Start a new registration.")
+            return
+        expires_at = account.registration_expires_at
+        expires_at = expires_at.replace(tzinfo=timezone.utc) if expires_at and expires_at.tzinfo is None else expires_at
+        if account.normalized_name is None or expires_at is None or expires_at <= now:
+            raise HTTPException(status_code=410, detail="Registration expired. Start a new registration.")
 
    
 
@@ -117,19 +143,12 @@ class VerificationService:
             purpose,
         )
 
+        VerificationService._lock_registration_account(db, user_id, purpose)
         user = lock_user(db, user_id)
         if user is None or user.is_deleted:
             raise HTTPException(404, "User not found")
 
         if channel == "email":
-
-            if purpose == "account_email_verification":
-                if user.account is None or user.account.is_email_verified or user.account.is_deleted:
-                    raise HTTPException(status_code=400, detail="Organization email is already verified or unavailable")
-                if not destination_override:
-                    raise HTTPException(status_code=400, detail="Organization email is required")
-            elif purpose == "email_verification" and user.account is not None and not user.account.is_email_verified:
-                raise HTTPException(status_code=403, detail="Verify the organization email first")
 
             if (
                 purpose == "email_verification"
@@ -187,6 +206,9 @@ class VerificationService:
 
         now = utc_now()
 
+        if purpose == "email_verification":
+            VerificationService._ensure_registration_not_expired(user, datetime.now(timezone.utc))
+
     
         latest = VerificationRepository.get_latest(
             db,
@@ -220,6 +242,12 @@ class VerificationService:
 
         otp = f"{secrets.randbelow(1_000_000):06d}"
 
+        otp_expires_at = now + timedelta(seconds=settings.otp_expiry_seconds)
+        if purpose == "email_verification" and user.account is not None and user.account.registration_status == "pending":
+            reservation_expiry = user.account.registration_expires_at
+            reservation_expiry = reservation_expiry.replace(tzinfo=timezone.utc) if reservation_expiry.tzinfo is None else reservation_expiry.astimezone(timezone.utc)
+            otp_expires_at = min(otp_expires_at.replace(tzinfo=timezone.utc), reservation_expiry).replace(tzinfo=None)
+
         record = VerificationOTP(
             user_id=user_id,
             channel=channel,
@@ -231,9 +259,7 @@ class VerificationService:
                 purpose,
             ),
             created_at=now,
-            expires_at=now + timedelta(
-                seconds=settings.otp_expiry_seconds
-            ),
+            expires_at=otp_expires_at,
             attempts=0,
         )
 
@@ -338,17 +364,13 @@ class VerificationService:
         )
 
         # Serialize with OTP issuance and other sensitive actions.
+        VerificationService._lock_registration_account(db, user_id, purpose)
         user = lock_user(db, user_id)
         if user is None or user.is_deleted:
             raise HTTPException(404, "User not found")
 
   
-        if purpose == "account_email_verification":
-            if user.account is None or user.account.is_email_verified or user.account.is_deleted:
-                return {"message": "Organization email is already verified or unavailable"}
-        elif purpose == "email_verification":
-            if user.account is not None and not user.account.is_email_verified:
-                raise HTTPException(status_code=403, detail="Verify the organization email first")
+        if purpose == "email_verification":
             if user.is_email_verified:
                 return {"message": "Already verified"}
 
@@ -379,6 +401,9 @@ class VerificationService:
 
 
         now = utc_now()
+
+        if purpose == "email_verification":
+            VerificationService._ensure_registration_not_expired(user, datetime.now(timezone.utc))
 
         try:
 
@@ -491,19 +516,22 @@ class VerificationService:
             record.consumed_at = now
 
         
-            if purpose == "account_email_verification":
-                user.account.is_email_verified = True
-            elif purpose == "two_factor_activation":
+            if purpose == "two_factor_activation":
                 get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled = True
             elif purpose == "email_verification":
                 user.is_email_verified = True
                 if (
                     user.account is not None
-                    and user.account.is_email_verified
                     and not user.account.is_active
                     and not user.account.is_deleted
                 ):
                     user.account.is_active = True
+                    user.account.registration_status = "verified"
+                    user.account.registration_expires_at = None
+                    user.account.registration_expired_at = None
+                    user.account.registration_reminder_status = "verified"
+                    user.account.registration_reminder_next_attempt_at = None
+                    user.is_active = True
 
             elif purpose == "phone_verification":
 

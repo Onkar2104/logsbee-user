@@ -47,6 +47,10 @@ class Settings(BaseSettings):
     security_allowed_origins: str = ""
     security_activity_retention_days: int = Field(default=90, gt=0)
     security_notification_worker_enabled: bool = False
+    registration_reservation_hours: int = Field(default=24, gt=0)
+    registration_cleanup_enabled: bool = False
+    registration_expiration_reminder_enabled: bool = False
+    registration_expiration_reminder_minutes: int = Field(default=60, gt=0)
 
     # Comma-separated browser origins allowed to call this API.
     cors_origins: str = ""

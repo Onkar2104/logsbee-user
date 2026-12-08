@@ -1,13 +1,12 @@
 import pytest
 from pydantic import ValidationError
-from schemas.account_schema import AccountCreate, AccountRegistrationCreate
+from schemas.account_schema import AccountRegistrationCreate
+from services.organization_name import normalize_organization_name
 
 
 def payload():
     return {
         "name": "Example Legal",
-        "email": "office@example.invalid",
-        "contact": "98765 43210",
         "admin": {
             "first_name": "Sample",
             "last_name": "Admin",
@@ -18,28 +17,24 @@ def payload():
     }
 
 
-@pytest.mark.parametrize("owner", ["organization", "admin"])
 @pytest.mark.parametrize("value", [None, "", "   ", "123", "abc1234567", "+91 12345", "+01234567890", 9876543210])
-def test_reject_invalid_contact(owner, value):
+def test_reject_invalid_admin_contact(value):
     data = payload()
-    target = data if owner == "organization" else data["admin"]
-    target["contact"] = value
+    data["admin"]["contact"] = value
     with pytest.raises(ValidationError):
         AccountRegistrationCreate.model_validate(data)
 
 
-@pytest.mark.parametrize("owner", ["organization", "admin"])
-def test_contact_cannot_be_omitted(owner):
+def test_admin_contact_cannot_be_omitted():
     data = payload()
-    target = data if owner == "organization" else data["admin"]
-    del target["contact"]
+    del data["admin"]["contact"]
     with pytest.raises(ValidationError):
         AccountRegistrationCreate.model_validate(data)
 
 
-def test_same_number_allowed_and_normalized():
+def test_admin_contact_is_normalized():
     result = AccountRegistrationCreate.model_validate(payload())
-    assert result.contact == result.admin.contact == "+919876543210"
+    assert result.admin.contact == "+919876543210"
 
 
 def test_international_number():
@@ -48,10 +43,26 @@ def test_international_number():
     assert AccountRegistrationCreate.model_validate(data).admin.contact == "+442079460958"
 
 
-def test_legacy_account_creation_still_accepts_missing_contacts():
+def test_registration_uses_name_and_admin_without_organization_contacts():
     data = payload()
-    del data["contact"]
-    del data["admin"]["contact"]
-    result = AccountCreate.model_validate(data)
-    assert result.contact is None
-    assert result.admin.contact is None
+    result = AccountRegistrationCreate.model_validate(data)
+    assert result.name == "Example Legal"
+    assert not hasattr(result, "email")
+    assert not hasattr(result, "contact")
+    assert not hasattr(result, "address")
+
+
+def test_registration_name_validation_uses_normalized_display_and_unique_key():
+    data = payload()
+    data["name"] = "  Example\u00a0 Legal  "
+    result = AccountRegistrationCreate.model_validate(data)
+    assert result.name == "Example Legal"
+    assert normalize_organization_name("Example  Legal")[1] == normalize_organization_name("example legal")[1]
+
+
+@pytest.mark.parametrize("name", ["ab", "x" * 151, "Legal\u200bOffice", "Legal\x00Office"])
+def test_registration_rejects_invalid_organization_names(name):
+    data = payload()
+    data["name"] = name
+    with pytest.raises(ValidationError):
+        AccountRegistrationCreate.model_validate(data)
