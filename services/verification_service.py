@@ -35,7 +35,7 @@ def utc_now() -> datetime:
 class VerificationService:
 
     ALLOWED_PURPOSES = {
-        "email": {"email_verification", "account_email_verification", "login_2fa", "two_factor_activation", "password_change", "two_factor_change"},
+        "email": {"email_verification", "login_2fa", "two_factor_activation", "password_change", "two_factor_change"},
         "whatsapp": {"phone_verification"},
     }
 
@@ -122,14 +122,6 @@ class VerificationService:
             raise HTTPException(404, "User not found")
 
         if channel == "email":
-
-            if purpose == "account_email_verification":
-                if user.account is None or user.account.is_email_verified or user.account.is_deleted:
-                    raise HTTPException(status_code=400, detail="Organization email is already verified or unavailable")
-                if not destination_override:
-                    raise HTTPException(status_code=400, detail="Organization email is required")
-            elif purpose == "email_verification" and user.account is not None and not user.account.is_email_verified:
-                raise HTTPException(status_code=403, detail="Verify the organization email first")
 
             if (
                 purpose == "email_verification"
@@ -343,12 +335,7 @@ class VerificationService:
             raise HTTPException(404, "User not found")
 
   
-        if purpose == "account_email_verification":
-            if user.account is None or user.account.is_email_verified or user.account.is_deleted:
-                return {"message": "Organization email is already verified or unavailable"}
-        elif purpose == "email_verification":
-            if user.account is not None and not user.account.is_email_verified:
-                raise HTTPException(status_code=403, detail="Verify the organization email first")
+        if purpose == "email_verification":
             if user.is_email_verified:
                 return {"message": "Already verified"}
 
@@ -491,15 +478,12 @@ class VerificationService:
             record.consumed_at = now
 
         
-            if purpose == "account_email_verification":
-                user.account.is_email_verified = True
-            elif purpose == "two_factor_activation":
+            if purpose == "two_factor_activation":
                 get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled = True
             elif purpose == "email_verification":
                 user.is_email_verified = True
                 if (
                     user.account is not None
-                    and user.account.is_email_verified
                     and not user.account.is_active
                     and not user.account.is_deleted
                 ):

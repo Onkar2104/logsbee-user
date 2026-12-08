@@ -21,11 +21,7 @@ class Account(Base):
         default=uuid.uuid4,
     )
     name: Mapped[str] = mapped_column(String(150), nullable=False)
-    email: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
-    contact: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
     address: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-
-    is_email_verified: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     is_deleted: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

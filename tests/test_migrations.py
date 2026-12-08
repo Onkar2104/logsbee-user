@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from migrations.schema_0001 import Base as Baseline
 
 ROOT = Path(__file__).resolve().parents[1]
-HEAD = "0003_account_security"
+HEAD = "0004_simplify_account_registration"
 TABLES = set(Baseline.metadata.tables)
 
 
@@ -55,13 +55,14 @@ def seed_legacy(engine, *, mysql_index=False):
 def snapshot(engine):
     # Capture every baseline table and column, not just user counts.
     with engine.connect() as conn:
-        return {
-            name: sorted(
-                [tuple(row) for row in conn.execute(sa.select(table))],
-                key=repr,
-            )
-            for name, table in Baseline.metadata.tables.items()
-        }
+        inspector = sa.inspect(conn)
+        result = {}
+        for name in Baseline.metadata.tables:
+            present = {column["name"] for column in inspector.get_columns(name)}
+            table = Baseline.metadata.tables[name]
+            columns = [column for column in table.columns if column.name in present and column.name not in {"email", "contact", "is_email_verified"}]
+            result[name] = sorted([tuple(row) for row in conn.execute(sa.select(*columns))], key=repr)
+        return result
 
 
 def user_flags(engine):
@@ -78,6 +79,7 @@ def assert_head(url, engine):
         assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == HEAD
     inspector = sa.inspect(engine)
     assert set(inspector.get_table_names()) == TABLES | {"alembic_version", "user_sessions", "session_refresh_tokens", "user_security_events", "security_notification_outbox", "user_security_preferences"}
+    assert not {"email", "contact", "is_email_verified"} & {c["name"] for c in inspector.get_columns("accounts")}
     cols = {c["name"]: c for c in inspector.get_columns("users")}
     for name in ("is_active", "session_version"):
         assert cols[name]["nullable"] is False
@@ -108,7 +110,7 @@ def legacy_scenario(url, engine, *, mysql_index=False):
     assert user_flags(engine)[1][1:] == (False, 0)
     if mysql_index:
         indexes = sa.inspect(engine).get_indexes("accounts")
-        assert any(i["name"] == "uq_contact" and i["unique"] and i["column_names"] == ["contact"] for i in indexes)
+        assert not any("contact" in (i.get("column_names") or []) for i in indexes)
         # Ensure unrelated drift is still detected.
         with engine.begin() as conn:
             conn.execute(sa.text("CREATE INDEX ix_test_unexpected ON accounts (name)"))

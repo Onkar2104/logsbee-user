@@ -35,8 +35,6 @@ class AccountService:
 
         account = Account(
             name=data.name.strip(),
-            email=str(data.email).lower() if data.email else None,
-            contact=data.contact,
             address=data.address,
             created_by=current_user.id,
         )

@@ -17,14 +17,12 @@ class AccountAdminCreate(BaseModel):
 
 class AccountCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
-    email: Optional[str] = None
-    contact: Optional[str] = Field(default=None, max_length=20)
     address: Optional[str] = None
     admin: AccountAdminCreate
 
 
 def normalize_registration_contact(value):
-    """Validate phone syntax; normalize Indian national numbers."""
+    """Validate and normalize the administrator's registration phone."""
     if not isinstance(value, str) or len(value) > 40:
         raise ValueError("Enter a valid contact number")
     number = value.strip()
@@ -51,33 +49,18 @@ class RegistrationAdminCreate(AccountAdminCreate):
 
 class AccountRegistrationCreate(BaseModel):
     name: str = Field(min_length=2, max_length=150)
-    email: str = Field(min_length=3, max_length=255)
-    contact: str = Field(min_length=9, max_length=20)
-    address: Optional[str] = None
     admin: RegistrationAdminCreate
-
-    @field_validator("contact", mode="before")
-    @classmethod
-    def validate_contact(cls, value):
-        return normalize_registration_contact(value)
 
 
 class RegistrationResendRequest(BaseModel):
     account_id: uuid.UUID
-    verification_type: str = Field(pattern=r"^(account|admin)$")
-
-
-class AccountEmailVerificationRequest(BaseModel):
-    account_id: uuid.UUID
-    otp: str = Field(pattern=r"^[0-9]{6}$")
+    verification_type: str = Field(default="admin", pattern=r"^admin$")
 
 
 class RegistrationResponse(BaseModel):
     account_id: uuid.UUID
     admin_user_id: uuid.UUID
-    email: str
     verification_email_sent: bool
-    next_step: str
     message: str
 
 
