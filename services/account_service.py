@@ -8,6 +8,7 @@ from models.account_model import Account
 from models.user_model import User
 from repositories.user_repository import UserRepository
 from schemas.account_schema import AccountCreate
+from services.organization_name import normalize_organization_name
 
 
 class AccountService:
@@ -33,9 +34,10 @@ class AccountService:
                 detail="System Admin role is not configured.",
             )
 
+        display_name, normalized_name = normalize_organization_name(data.name)
         account = Account(
-            name=data.name.strip(),
-            address=data.address,
+            name=display_name,
+            normalized_name=normalized_name,
             created_by=current_user.id,
         )
 

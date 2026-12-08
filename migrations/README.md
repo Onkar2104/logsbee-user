@@ -105,3 +105,17 @@ mysql -u YOUR_DB_USER -p YOUR_DATABASE < migrations/005_user_settings_mysql.sql
 The migration creates one settings row per existing user, copies the previous `users.is_two_factor_authenticated` value into `user_settings.two_factor_enabled`, and removes the old column. The application continues exposing `is_two_factor_authenticated` in the user profile response as a compatibility property backed by the settings table.
 
 For a new database, `Base.metadata.create_all()` creates `user_settings` from the imported model.
+
+## Organization-name reservations and expiration (revision `0005`)
+
+The next Alembic revision normalizes organization names with Unicode NFKC, collapsed whitespace, and Unicode case folding. Normalized names are unique. Existing normalized duplicates stop the migration before the new constraint is installed; run the read-only preflight against a local or isolated copy and resolve every reported account ID manually:
+
+```bash
+python -m services.organization_name_preflight
+```
+
+Apply `python -m alembic upgrade head` to that isolated copy and verify preserved IDs, memberships, permissions, and business rows. Revision `0005` backfills verified organizations as permanent name holders. Only clearly single-user, unverified organizations become 24-hour pending reservations; ambiguous legacy accounts retain their names for manual review. Downgrade is intentionally blocked because it would remove reservation and normalized-name state.
+
+New registrations reserve their name for 24 hours while the administrator verifies their email. Expiration cleanup is disabled by default. After review and deployment, enable `REGISTRATION_CLEANUP_ENABLED=true` on the scheduled worker to soft-delete the pending account and administrator, archive the administrator email to an invalid address, invalidate verification OTPs, and release the normalized name. No rows are physically deleted. Cleanup reports accounts with related records for manual review. `REGISTRATION_EXPIRATION_REMINDER_ENABLED=true` sends one reminder in the configured final window; keep both flags disabled until mail delivery and cron access are configured.
+
+The browser stores only pending account/admin IDs, organization name, administrator email, and reservation expiry in local storage. It never stores the password or OTP. A verification link can restore status from the API, and the UI checks the server again at expiry. Organization admins can rename their organization from Profile & Settings; the organization ID stays unchanged.

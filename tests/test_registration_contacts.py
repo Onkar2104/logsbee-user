@@ -1,7 +1,7 @@
 import pytest
 from pydantic import ValidationError
-from models.account_model import Account
 from schemas.account_schema import AccountRegistrationCreate
+from services.organization_name import normalize_organization_name
 
 
 def payload():
@@ -52,13 +52,17 @@ def test_registration_uses_name_and_admin_without_organization_contacts():
     assert not hasattr(result, "address")
 
 
-def test_duplicate_organization_names_are_valid():
-    first = AccountRegistrationCreate.model_validate(payload())
-    second = AccountRegistrationCreate.model_validate(payload())
-    assert first.name == second.name
-    assert not any(
-        any(column.name == "name" for column in constraint.columns)
-        for constraint in Account.__table__.constraints
-        if constraint.__class__.__name__ == "UniqueConstraint"
-    )
-    assert not any(index.unique and "name" in index.columns.keys() for index in Account.__table__.indexes)
+def test_registration_name_validation_uses_normalized_display_and_unique_key():
+    data = payload()
+    data["name"] = "  Example\u00a0 Legal  "
+    result = AccountRegistrationCreate.model_validate(data)
+    assert result.name == "Example Legal"
+    assert normalize_organization_name("Example  Legal")[1] == normalize_organization_name("example legal")[1]
+
+
+@pytest.mark.parametrize("name", ["ab", "x" * 151, "Legal\u200bOffice", "Legal\x00Office"])
+def test_registration_rejects_invalid_organization_names(name):
+    data = payload()
+    data["name"] = name
+    with pytest.raises(ValidationError):
+        AccountRegistrationCreate.model_validate(data)

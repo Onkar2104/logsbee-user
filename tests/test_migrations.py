@@ -11,7 +11,7 @@ import sqlalchemy as sa
 from migrations.schema_0001 import Base as Baseline
 
 ROOT = Path(__file__).resolve().parents[1]
-HEAD = "0004_simplify_account_registration"
+HEAD = "0005_organization_name_reservations"
 TABLES = set(Baseline.metadata.tables)
 
 
@@ -80,6 +80,10 @@ def assert_head(url, engine):
     inspector = sa.inspect(engine)
     assert set(inspector.get_table_names()) == TABLES | {"alembic_version", "user_sessions", "session_refresh_tokens", "user_security_events", "security_notification_outbox", "user_security_preferences"}
     assert not {"email", "contact", "is_email_verified"} & {c["name"] for c in inspector.get_columns("accounts")}
+    account_cols = {c["name"] for c in inspector.get_columns("accounts")}
+    assert {"normalized_name", "registration_expires_at", "registration_status", "registration_expired_at", "registration_reminder_status", "registration_reminder_attempts", "registration_reminder_sent_at", "registration_reminder_next_attempt_at", "registration_reminder_last_error"} <= account_cols
+    indexes = inspector.get_indexes("accounts")
+    assert any(index["name"] == "uq_accounts_normalized_name" and index["unique"] for index in indexes)
     cols = {c["name"]: c for c in inspector.get_columns("users")}
     for name in ("is_active", "session_version"):
         assert cols[name]["nullable"] is False
@@ -178,10 +182,31 @@ def test_downgrade_is_blocked(sqlite_url):
         legacy_scenario(sqlite_url, engine)
         before = snapshot(engine)
         flags = user_flags(engine)
-        assert "Downgrade would discard" in cli(sqlite_url, "downgrade", "0001_initial_schema", success=False)
+        assert "Downgrade would remove normalized organization-name enforcement" in cli(sqlite_url, "downgrade", "0001_initial_schema", success=False)
         assert_head(sqlite_url, engine)
         assert snapshot(engine) == before
         assert user_flags(engine) == flags
+    finally:
+        engine.dispose()
+
+
+def test_normalized_name_conflicts_block_migration_without_losing_rows(sqlite_url):
+    engine = sa.create_engine(sqlite_url)
+    try:
+        Baseline.metadata.create_all(engine)
+        accounts = Baseline.metadata.tables["accounts"]
+        with engine.begin() as conn:
+            conn.execute(accounts.insert(), [
+                dict(account_id=uuid.uuid4(), name="Example  Legal", contact="first"),
+                dict(account_id=uuid.uuid4(), name="  example legal  ", contact="second"),
+            ])
+        assert "Unresolved normalized organization-name conflicts" in cli(sqlite_url, "upgrade", "head", success=False)
+        with engine.connect() as conn:
+            assert conn.execute(sa.select(sa.func.count()).select_from(accounts)).scalar_one() == 2
+            # Earlier migrations may be committed; the failing revision must not be recorded.
+            assert conn.execute(sa.text("SELECT version_num FROM alembic_version")).scalar_one() == "0004_simplify_account_registration"
+        columns = {column["name"] for column in sa.inspect(engine).get_columns("accounts")}
+        assert "normalized_name" not in columns
     finally:
         engine.dispose()
 

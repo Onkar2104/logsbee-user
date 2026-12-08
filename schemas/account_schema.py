@@ -1,9 +1,11 @@
 from core.password_policy import validate_new_password
 import re
 import uuid
+from datetime import datetime
 from typing import Optional
 
-from pydantic import BaseModel, Field, SecretStr, field_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
+from services.organization_name import normalize_organization_name
 
 
 class AccountAdminCreate(BaseModel):
@@ -16,9 +18,14 @@ class AccountAdminCreate(BaseModel):
 
 
 class AccountCreate(BaseModel):
-    name: str = Field(min_length=2, max_length=150)
-    address: Optional[str] = None
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=3, max_length=150)
     admin: AccountAdminCreate
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value):
+        return normalize_organization_name(value)[0]
 
 
 def normalize_registration_contact(value):
@@ -48,8 +55,24 @@ class RegistrationAdminCreate(AccountAdminCreate):
 
 
 class AccountRegistrationCreate(BaseModel):
-    name: str = Field(min_length=2, max_length=150)
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=3, max_length=150)
     admin: RegistrationAdminCreate
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value):
+        return normalize_organization_name(value)[0]
+
+
+class OrganizationNameUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str = Field(min_length=3, max_length=150)
+
+    @field_validator("name")
+    @classmethod
+    def normalize_name(cls, value):
+        return normalize_organization_name(value)[0]
 
 
 class RegistrationResendRequest(BaseModel):
@@ -60,6 +83,10 @@ class RegistrationResendRequest(BaseModel):
 class RegistrationResponse(BaseModel):
     account_id: uuid.UUID
     admin_user_id: uuid.UUID
+    organization_name: str
+    admin_email: str
+    registration_status: str
+    registration_expires_at: datetime
     verification_email_sent: bool
     message: str
 

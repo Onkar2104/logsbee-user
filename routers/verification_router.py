@@ -46,18 +46,20 @@ def verify_my_email(
     "/{user_id}/verification/email",
     response_model=VerificationResponse,
 )
+@limiter.limit("5/minute")
 def email_verification(
     user_id: UUID,
-    request: OTPRequest,
+    request: Request,
+    data: OTPRequest,
     db: Session = Depends(get_db),
 ):
-    if request.otp is None:
+    if data.otp is None:
         return VerificationController.send_email_otp(
             db, user_id
         )
 
     return VerificationController.verify_email_otp(
-        db, user_id, request.otp
+        db, user_id, data.otp
     )
 
 

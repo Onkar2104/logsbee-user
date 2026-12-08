@@ -12,16 +12,28 @@ from services.account_security_service import validate_session
 
 
 security = HTTPBearer()
+optional_security = HTTPBearer(auto_error=False)
 
 
 def get_current_user(
     credentials: HTTPAuthorizationCredentials = Depends(security),
     db: Session = Depends(get_db),
 ):
-    payload = decode_token(
-        credentials.credentials,
-        expected_type="access",
-    )
+    return _resolve_current_user(credentials, db)
+
+
+def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(optional_security),
+    db: Session = Depends(get_db),
+):
+    """Resolve a valid session when supplied; public requests may omit auth."""
+    if credentials is None:
+        return None
+    return _resolve_current_user(credentials, db)
+
+
+def _resolve_current_user(credentials, db):
+    payload = decode_token(credentials.credentials, expected_type="access")
 
     try:
         user_id = UUID(payload["sub"])

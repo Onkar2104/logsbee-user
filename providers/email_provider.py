@@ -71,6 +71,33 @@ def _otp_html(otp):
 class EmailProvider:
 
     @staticmethod
+    def send_registration_expiration_reminder(to_email: str, admin_name: str, organization_name: str, expires_at: str, verification_url: str) -> None:
+        brand = escape(settings.email_brand_name)
+        safe_admin = escape(admin_name or "there")
+        safe_organization = escape(organization_name)
+        safe_expiration = escape(expires_at)
+        safe_url = escape(verification_url, quote=True)
+        subject = "Your DocsBee registration expires soon"
+        body = (
+            f"Hello {admin_name or 'there'},\n\nYour registration for {organization_name} is awaiting email verification.\n\n"
+            f"Please verify your email address before {expires_at} to complete your DocsBee registration.\n\n"
+            "If your email address is not verified before the deadline, your organization name reservation will expire and you will need to register again.\n\n"
+            f"Continue registration or request a new code: {verification_url}\n\nThank you,\nThe {settings.email_brand_name} Team"
+        )
+        html = f'''<!doctype html><html lang="en"><body style="margin:0;padding:24px 12px;background:#f5f7fb;font-family:Arial,sans-serif;color:#19263d">
+<table role="presentation" width="100%" cellspacing="0" cellpadding="0"><tr><td align="center"><table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="max-width:560px;background:#fff;border:1px solid #e1e7ef;border-radius:12px">
+<tr><td style="padding:22px;border-bottom:1px solid #e1e7ef"><img src="cid:{LOGO_CID}" alt="DocsBee logo" width="44" height="44" style="vertical-align:middle;margin-right:10px"><strong style="font-size:21px;vertical-align:middle;color:#19263d">{brand}</strong></td></tr>
+<tr><td style="padding:24px;line-height:1.65"><h1 style="font-size:21px;margin:0 0 16px">Your DocsBee registration expires soon</h1><p>Hello {safe_admin},</p><p>Your registration for <strong>{safe_organization}</strong> is awaiting email verification.</p><p>Please verify your email address before <strong>{safe_expiration}</strong> to complete your DocsBee registration.</p><p>If your email address is not verified before the deadline, your organization name reservation will expire and you will need to register again.</p><p><a href="{safe_url}" style="display:inline-block;background:#2447b7;color:#fff;padding:11px 18px;border-radius:7px;text-decoration:none">Continue registration</a></p><p>Thank you,<br>The {brand} Team</p></td></tr></table></td></tr></table></body></html>'''
+        notice = (subject, body, html)
+        provider = settings.email_provider.strip().lower()
+        if provider == "mailjet":
+            EmailProvider._send_using_mailjet(to_email, "", notice=notice)
+        elif provider == "smtp":
+            EmailProvider._send_using_gmail(to_email, "", notice=notice)
+        else:
+            raise RuntimeError("Unsupported email provider")
+
+    @staticmethod
     def send_otp(to_email: str, otp: str) -> None:
         provider = settings.email_provider.strip().lower()
 
