@@ -1,3 +1,4 @@
+from core.performance import PerformanceMiddleware
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -43,6 +44,7 @@ from slowapi.errors import RateLimitExceeded
 
 
 app = FastAPI(title="User Management API")
+app.add_middleware(PerformanceMiddleware)
 
 # CORS origins are configured through CORS_ORIGINS in the environment.
 cors_origins = [
@@ -99,4 +101,5 @@ app = CORSMiddleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Server-Timing"],
 )
