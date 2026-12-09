@@ -37,12 +37,28 @@ def get_current_user_profile(
     current_user=Depends(get_current_user),
 ):
     """Return the authenticated user's Logsbee identity and product entitlements."""
+    return _identity_context(db, current_user, profile=True)
+
+
+@router.get("/authorization-context")
+def get_authorization_context(
+    db: Session = Depends(get_db),
+    current_user=Depends(get_current_user),
+):
+    """Live authorization context without profile initialization writes."""
+    return _identity_context(db, current_user, profile=False)
+
+
+def _identity_context(db, current_user, *, profile):
+    from models.user_settings_model import UserSettings
     from services.product_service import ProductService
 
     role = current_user.user_role
     account = current_user.account
     products = ProductService.list_products(db, current_user)
 
+    user_settings = (get_or_create_user_settings(db, current_user.id) if profile else
+                     db.query(UserSettings).filter(UserSettings.user_id == current_user.id).first())
     return {
         "id": str(current_user.id),
         "account_id": str(current_user.account_id) if current_user.account_id else None,
@@ -52,7 +68,7 @@ def get_current_user_profile(
         "contact": current_user.contact,
         "is_email_verified": current_user.is_email_verified,
         "is_contact_verified": current_user.is_contact_verified,
-        "is_two_factor_authenticated": get_or_create_user_settings(db, current_user.id).two_factor_enabled,
+        "is_two_factor_authenticated": bool(user_settings and user_settings.two_factor_enabled),
         "role": {
             "id": str(role.id),
             "name": role.name,
@@ -62,7 +78,7 @@ def get_current_user_profile(
         "account": {
             "id": str(account.account_id),
             "name": account.name,
-            "address": account.address,
+            **({"address": account.address} if profile else {}),
             "is_active": account.is_active,
             "is_deleted": account.is_deleted,
         } if account else None,
