@@ -1,3 +1,4 @@
+from core.performance import measure
 from uuid import UUID
 
 from fastapi import Depends, HTTPException, status
@@ -32,6 +33,7 @@ def get_optional_current_user(
     return _resolve_current_user(credentials, db)
 
 
+@measure("auth")
 def _resolve_current_user(credentials, db):
     payload = decode_token(credentials.credentials, expected_type="access")
 
