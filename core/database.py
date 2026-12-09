@@ -1,6 +1,7 @@
 import os
 
 from dotenv import load_dotenv
+from core.performance import install_db_timing
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
@@ -32,6 +33,8 @@ engine = create_engine(
     DATABASE_URL,
     pool_pre_ping=True,
 )
+
+install_db_timing(engine)
 
 SessionLocal = sessionmaker(
     autocommit=False,
