@@ -2,6 +2,7 @@
 import uuid
 from datetime import timedelta
 import pytest
+from providers.email_provider import EmailProvider
 from sqlalchemy import create_engine, select, func
 from sqlalchemy.orm import Session
 from fastapi import HTTPException
@@ -129,7 +130,7 @@ def test_outbox_delivery_and_retention(db,monkeypatch):
     event(db,user.id,"password_changed",notify=True)
     db.commit()
     sent=[]
-    monkeypatch.setattr(worker.EmailProvider,"send_security_alert",lambda *args:sent.append(args))
+    monkeypatch.setattr(EmailProvider,"send_security_alert",lambda *args:sent.append(args))
     result=worker.run_cycle(db)
     assert len(sent)==1 and sent[0][1]=="Password changed"
     assert result["expired_events"]==1
@@ -187,14 +188,14 @@ def recovery(db, monkeypatch):
     monkeypatch.setattr(settings, "otp_resend_cooldown_seconds", 17)
     monkeypatch.setattr(settings, "otp_max_attempts", 2)
     monkeypatch.setattr(settings, "otp_max_sends_per_hour", 3)
-    monkeypatch.setattr(service, "email_configuration_issues", lambda: [])
+    monkeypatch.setattr(service, "recovery_email_configuration_issues", lambda: [])
     clock = [datetime.now(timezone.utc).replace(tzinfo=None)]
     monkeypatch.setattr(service, "now_utc", lambda: clock[0])
     user = create_user(db)
     user.password_hash = hash_password("SampleCurrent2026!")
     db.commit()
     sent = []
-    monkeypatch.setattr(service.EmailProvider, "send_otp", lambda address, otp: sent.append(otp))
+    monkeypatch.setattr(EmailProvider, "send_otp", lambda address, otp: sent.append(otp))
     return service.ForgotPasswordService, user, sent, clock
 
 
@@ -237,14 +238,47 @@ def test_recovery_max_attempts_consumes_code(db, recovery):
         service.reset_password(db, user.email, sent[0], "SampleNew2026!")
 
 
+@pytest.mark.parametrize("ambiguous", [False, True])
+def test_external_recovery_preserves_otp_only_when_submission_is_ambiguous(
+    db, recovery, monkeypatch, ambiguous,
+):
+    from datetime import timezone
+    from types import SimpleNamespace
+
+    from core.config import settings
+    from core.external_email_client import EmailSubmissionRejected, EmailSubmissionUnknown
+    from models.password_reset_otp_model import PasswordResetOTP
+    from services import email_delivery_router
+
+    service, user, internal_calls, clock = recovery
+    monkeypatch.setattr(settings, "email_delivery_mode", "external")
+    requests = []
+
+    def submit(request):
+        assert not db.in_transaction()
+        requests.append(request)
+        error = EmailSubmissionUnknown if ambiguous else EmailSubmissionRejected
+        raise error("synthetic outcome")
+
+    monkeypatch.setattr(email_delivery_router, "get_external_email_client", lambda: SimpleNamespace(submit=submit))
+    response = service.send_otp(db, user.email)
+    first = db.scalar(select(PasswordResetOTP))
+    assert requests[0].idempotency_key == f"password_reset_otp:{first.id}"
+    assert requests[0].priority == "critical"
+    assert requests[0].expires_at == (clock[0] + timedelta(seconds=120)).replace(tzinfo=timezone.utc)
+    assert (first.consumed_at is None) is ambiguous
+    assert response == service.send_otp(db, "unknown@example.com")
+    assert response == service.send_otp(db, user.email)
+    assert len(requests) == 1 and not internal_calls
+
+
 def test_recovery_delivery_failure_safe_generic_response(db, recovery, monkeypatch, caplog):
     from models.password_reset_otp_model import PasswordResetOTP
-    from services import forgot_password_service as module
     service, user, sent, _ = recovery
     def fail(address, otp):
         sent.append(otp)
         raise RuntimeError("private provider diagnostic " + otp)
-    monkeypatch.setattr(module.EmailProvider, "send_otp", fail)
+    monkeypatch.setattr(EmailProvider, "send_otp", fail)
     response = service.send_otp(db, user.email)
     assert response == service.send_otp(db, "unknown@example.com")
     assert db.scalar(select(PasswordResetOTP)).consumed_at is not None
@@ -258,7 +292,7 @@ def test_recovery_delivery_failure_safe_generic_response(db, recovery, monkeypat
 def test_recovery_configuration_error_independent_of_account(db, recovery, monkeypatch):
     from services import forgot_password_service as module
     service, user, _, _ = recovery
-    monkeypatch.setattr(module, "email_configuration_issues", lambda: ["EMAIL_PROVIDER"])
+    monkeypatch.setattr(module, "recovery_email_configuration_issues", lambda: ["EMAIL_PROVIDER"])
     for email in (user.email, "unknown@example.com"):
         with pytest.raises(HTTPException) as exc:
             service.send_otp(db, email)

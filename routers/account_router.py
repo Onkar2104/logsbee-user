@@ -14,6 +14,7 @@ from schemas.account_schema import (
 )
 from services.account_name_service import AccountNameService
 from services.account_registration_service import AccountRegistrationService
+from schemas.verification_schema import VerificationResponse
 
 router = APIRouter(prefix="/api/accounts", tags=["Accounts"])
 
@@ -38,6 +39,7 @@ def organization_name_availability(
 @router.post(
     "/register",
     response_model=RegistrationResponse,
+    description="Saves the registration and reports whether the transport accepted the verification email.",
     status_code=status.HTTP_201_CREATED,
 )
 @limiter.limit("10/hour")
@@ -62,6 +64,9 @@ def registration_status(
 
 @router.post(
     "/register/resend-otp",
+    response_model=VerificationResponse,
+    summary="Request another registration verification code",
+    responses={502: {"description": "Email submission failed or could not be confirmed"}},
 )
 @limiter.limit("3/minute")
 def resend_registration_otp(

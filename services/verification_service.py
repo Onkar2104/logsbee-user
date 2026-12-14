@@ -16,7 +16,8 @@ from models.otp_verification_model import VerificationOTP
 from models.account_model import Account
 from models.user_model import User
 
-from providers.email_provider import EmailProvider, delivery_failure_reason
+from core.external_email_client import EmailSubmissionUnknown
+from services.email_delivery_router import OtpTemplate, email_failure_category, send_identity_otp
 from services.account_security_service import lock_user
 
 # from providers.whatsapp_provider import WhatsAppProvider
@@ -243,7 +244,8 @@ class VerificationService:
         otp = f"{secrets.randbelow(1_000_000):06d}"
 
         otp_expires_at = now + timedelta(seconds=settings.otp_expiry_seconds)
-        if purpose == "email_verification" and user.account is not None and user.account.registration_status == "pending":
+        pending_registration = purpose == "email_verification" and user.account is not None and user.account.registration_status == "pending"
+        if pending_registration:
             reservation_expiry = user.account.registration_expires_at
             reservation_expiry = reservation_expiry.replace(tzinfo=timezone.utc) if reservation_expiry.tzinfo is None else reservation_expiry.astimezone(timezone.utc)
             otp_expires_at = min(otp_expires_at.replace(tzinfo=timezone.utc), reservation_expiry).replace(tzinfo=None)
@@ -278,9 +280,12 @@ class VerificationService:
                 record,
             )
 
-         
+            if settings.email_delivery_mode == "external" and channel == "email":
+                db.flush()
+                email_event_id = str(record.id)
             db.commit()
-            db.refresh(record)
+            if settings.email_delivery_mode == "internal" or channel != "email":
+                db.refresh(record)
 
         except Exception:
 
@@ -292,9 +297,17 @@ class VerificationService:
 
             if channel == "email":
 
-                EmailProvider.send_otp(
-                    destination,
-                    otp,
+                template: OtpTemplate = {
+                    "email_verification": "registration_otp" if pending_registration else "email_verification_otp",
+                    "login_2fa": "login_otp",
+                    "two_factor_activation": "two_factor_otp",
+                    "two_factor_change": "two_factor_otp",
+                    "password_change": "password_change_otp",
+                }[purpose]
+                send_identity_otp(
+                    destination, otp, template,
+                    email_event_id if settings.email_delivery_mode == "external" else str(record.id),
+                    now, otp_expires_at,
                 )
 
             # elif channel == "whatsapp":
@@ -306,9 +319,13 @@ class VerificationService:
         except Exception as exc:
             logger.error(
                 "OTP delivery failed: channel=%s purpose=%s provider=%s reason=%s",
-                channel, purpose, settings.email_provider if channel == "email" else channel,
-                delivery_failure_reason(exc),
+                channel, purpose, settings.email_delivery_mode if settings.email_delivery_mode == "external" else settings.email_provider,
+                email_failure_category(exc),
             )
+
+            # A timeout can still produce a usable email. Keep the committed challenge.
+            if isinstance(exc, EmailSubmissionUnknown):
+                raise HTTPException(502, "Could not confirm verification email submission") from None
 
             try:
                 record.consumed_at = utc_now()
@@ -335,7 +352,7 @@ class VerificationService:
                 "resend_cooldown_seconds": settings.otp_resend_cooldown_seconds,
                 "expires_in_seconds": settings.otp_expiry_seconds,
                 "requires_2fa": True,
-                "challenge_id": str(record.id),
+                "challenge_id": email_event_id if settings.email_delivery_mode == "external" else str(record.id),
                 "message": f"OTP sent to your registered {channel} address",
             }
 

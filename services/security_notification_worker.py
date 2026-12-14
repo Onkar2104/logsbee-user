@@ -10,7 +10,8 @@ from models.security_model import SecurityEvent, SecurityOutbox, UserSession, Se
 from models.user_model import User
 from models import register_all
 from services.account_security_service import now_utc
-from providers.email_provider import EmailProvider
+from core.external_email_client import close_external_email_client
+from services.email_delivery_router import send_security_email
 from services.pending_registration_cleanup import (
     release_expired_registration_names,
     send_registration_expiration_reminders,
@@ -47,7 +48,7 @@ def run_cycle(db, *, limit=25, dry_run=False):
         return {"pending": len(list(db.scalars(pending))) if security_enabled else 0, **reservation_result, **reminder_result, "dry_run": True}
     if not security_enabled:
         return {**reservation_result, **reminder_result}
-    sent = failed = skipped = 0
+    sent = queued = failed = skipped = 0
     for _ in range(limit):
         row = db.scalar(select(SecurityOutbox).where(SecurityOutbox.delivery_status=="pending", SecurityOutbox.next_attempt_at<=now_utc()).order_by(SecurityOutbox.next_attempt_at).limit(1).with_for_update(skip_locked=True))
         if row is None:
@@ -61,10 +62,13 @@ def run_cycle(db, *, limit=25, dry_run=False):
             skipped += 1
         else:
             try:
-                EmailProvider.send_security_alert(user.email, label, event.created_at.strftime("%Y-%m-%d %H:%M UTC"))
-                row.delivery_status = "sent"
-                row.delivered_at = now_utc()
-                sent += 1
+                if send_security_email(user.email, label, event.created_at, row.id):
+                    row.delivery_status = "queued"
+                    queued += 1
+                else:
+                    row.delivery_status = "sent"
+                    row.delivered_at = now_utc()
+                    sent += 1
             except Exception:
                 # A provider failure never rolls back the original security action.
                 row.attempts += 1
@@ -80,7 +84,10 @@ def run_cycle(db, *, limit=25, dry_run=False):
     db.execute(delete(SessionRefreshToken).where(SessionRefreshToken.session_id.in_(expired)))
     db.execute(delete(UserSession).where(UserSession.expires_at < cutoff))
     db.commit()
-    return {"sent": sent, "failed": failed, "skipped": skipped, "expired_events": deleted, **reservation_result, **reminder_result}
+    result = {"sent": sent, "failed": failed, "skipped": skipped, "expired_events": deleted, **reservation_result, **reminder_result}
+    if settings.email_delivery_mode == "external":
+        result["queued"] = queued
+    return result
 
 def main():
     parser = argparse.ArgumentParser()
@@ -102,4 +109,7 @@ def main():
                 raise SystemExit(1)
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        close_external_email_client()

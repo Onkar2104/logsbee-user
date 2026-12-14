@@ -1,7 +1,10 @@
 from pydantic import Field
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import SettingsConfigDict
 
-class Settings(BaseSettings):
+from core.email_delivery_settings import EmailDeliverySettings
+
+
+class Settings(EmailDeliverySettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
@@ -51,6 +54,7 @@ class Settings(BaseSettings):
     registration_cleanup_enabled: bool = False
     registration_expiration_reminder_enabled: bool = False
     registration_expiration_reminder_minutes: int = Field(default=60, gt=0)
+    frontend_app_url: str = ""
 
     # Comma-separated browser origins allowed to call this API.
     cors_origins: str = ""

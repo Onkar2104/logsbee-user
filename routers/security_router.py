@@ -15,6 +15,7 @@ from services.account_security_service import event, lock_user, now_utc, revoke_
 from services.security_challenge_service import consume_code
 from services.user_settings_service import get_or_create_user_settings
 from services.verification_service import VerificationService
+from schemas.verification_schema import OtpSubmissionResponse
 
 router = APIRouter(prefix="/api/users/me", tags=["Account security"])
 
@@ -48,7 +49,12 @@ def paginate(db, query, model, page, order):
     rows = db.scalars(query.order_by(order.desc(), model.id.desc()).offset((page-1)*10).limit(10)).all()
     return rows, {"page":page,"page_size":10,"total_records":total,"has_next":page*10<total,"has_previous":page>1}
 
-@router.post("/security/reauthenticate")
+@router.post(
+    "/security/reauthenticate",
+    response_model=OtpSubmissionResponse,
+    summary="Request a password-confirmed security challenge",
+    responses={502: {"description": "Email submission failed or could not be confirmed"}},
+)
 @limiter.limit("5/minute")
 def reauthenticate(request: Request, data: Reauthenticate, db: Session=Depends(get_db), current_user=Depends(get_current_user)):
     user = confirmed_user(db, current_user, data.current_password)

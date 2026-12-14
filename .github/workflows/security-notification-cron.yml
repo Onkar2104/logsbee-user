@@ -46,6 +46,7 @@ jobs:
           CRON_ACTIVE: ${{ vars.SECURITY_CRON_ACTIVE }}
           CRON_WORKER: ${{ vars.SECURITY_NOTIFICATION_WORKER_ENABLED == 'true' || vars.REGISTRATION_CLEANUP_ENABLED == 'true' || vars.REGISTRATION_EXPIRATION_REMINDER_ENABLED == 'true' }}
           CRON_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER || 'mailjet' }}
+          CRON_DELIVERY_MODE: ${{ vars.SECURITY_CRON_EMAIL_DELIVERY_MODE || 'internal' }}
           CRON_RETENTION: ${{ vars.SECURITY_ACTIVITY_RETENTION_DAYS || '90' }}
         run: python -m services.security_cron_guard
       - name: Install dependencies
@@ -55,6 +56,14 @@ jobs:
           DATABASE_URL: ${{ secrets.SECURITY_CRON_DATABASE_URL }}
           JWT_SECRET_KEY: ${{ secrets.SECURITY_CRON_JWT_SECRET_KEY }}
           EMAIL_PROVIDER: ${{ vars.SECURITY_CRON_EMAIL_PROVIDER || 'mailjet' }}
+          EMAIL_DELIVERY_MODE: ${{ vars.SECURITY_CRON_EMAIL_DELIVERY_MODE || 'internal' }}
+          EMAIL_SERVICE_BASE_URL: ${{ vars.EMAIL_SERVICE_BASE_URL || 'http://127.0.0.1:8090/api/v1' }}
+          EMAIL_SERVICE_CLIENT_NAME: ${{ vars.EMAIL_SERVICE_CLIENT_NAME }}
+          EMAIL_SERVICE_KEY_ID: ${{ vars.EMAIL_SERVICE_KEY_ID }}
+          EMAIL_SERVICE_TIMEOUT_SECONDS: ${{ vars.EMAIL_SERVICE_TIMEOUT_SECONDS || '5' }}
+          EMAIL_SERVICE_ALLOW_LOCAL_HTTP: 'false'
+          EMAIL_SERVICE_PRIVATE_KEY_PEM: ${{ secrets.EMAIL_SERVICE_PRIVATE_KEY_PEM }}
+          FRONTEND_APP_URL: ${{ vars.FRONTEND_APP_URL }}
           EMAIL_BRAND_NAME: DocsBee
           MAILJET_APIKEY_PUBLIC: ${{ secrets.SECURITY_CRON_MAILJET_APIKEY_PUBLIC }}
           MAILJET_APIKEY_PRIVATE: ${{ secrets.SECURITY_CRON_MAILJET_APIKEY_PRIVATE }}
@@ -73,11 +82,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          if [ "$EMAIL_DELIVERY_MODE" = external ]; then
+            umask 077
+            EMAIL_SERVICE_PRIVATE_KEY_PATH="$(mktemp)"
+            export EMAIL_SERVICE_PRIVATE_KEY_PATH
+            trap 'rm -f -- "$EMAIL_SERVICE_PRIVATE_KEY_PATH"' EXIT
+            printf '%s\n' "$EMAIL_SERVICE_PRIVATE_KEY_PEM" > "$EMAIL_SERVICE_PRIVATE_KEY_PATH"
+          fi
+          unset EMAIL_SERVICE_PRIVATE_KEY_PEM
           # Refuse a local/SQLite URL or an unspecified database.
-          python -c 'import os; from sqlalchemy.engine import make_url; u=make_url(os.environ["DATABASE_URL"]); assert u.get_backend_name() in ("postgres", "postgresql") and u.host and u.database and u.host not in ("localhost", "127.0.0.1"), "External production PostgreSQL URL required"'
+            python -c 'import os; from sqlalchemy.engine import make_url; u=make_url(os.environ["DATABASE_URL"]); assert u.get_backend_name() in ("postgres", "postgresql") and u.host and u.database and u.host not in ("localhost", "127.0.0.1"), "External production PostgreSQL URL required"'
           # Validate provider credentials before any apply-mode database work.
           if [ "$MODE" = apply ] && { [ "$SECURITY_NOTIFICATION_WORKER_ENABLED" = "true" ] || [ "$REGISTRATION_EXPIRATION_REMINDER_ENABLED" = "true" ]; }; then
-            python -c 'from providers.email_provider import EmailProvider; from core.config import settings; from providers.email_provider import email_configuration_issues; issues=email_configuration_issues(); assert not issues, "Email provider configuration incomplete"'
+            python -c 'from services.email_delivery_router import recovery_email_configuration_issues; assert not recovery_email_configuration_issues(), "Email provider configuration incomplete"'
           fi
           python -m alembic current --check-heads
           case "$MODE" in

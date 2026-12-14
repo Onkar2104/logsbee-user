@@ -24,6 +24,7 @@ router = APIRouter(
 @router.post(
     "/password",
     response_model=LoginResponse,
+    responses={502: {"description": "Two-factor email submission failed or could not be confirmed"}},
 )
 @limiter.limit("5/minute")
 def login(

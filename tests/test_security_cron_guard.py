@@ -12,6 +12,7 @@ BASE = dict(ref="refs/heads/main", event="workflow_dispatch", mode="apply",
     {"mode": "lock-test", "worker": "false"},
     {"event": "schedule", "active": "true", "manual": "false"},
     {"provider": "smtp"},
+    {"delivery_mode": "external", "provider": ""},
 ])
 def test_valid_modes(changes):
     validate(**(BASE | changes))
@@ -24,6 +25,7 @@ def test_valid_modes(changes):
     {"worker": ""},
     {"mode": "invalid"},
     {"provider": ""},
+    {"delivery_mode": "invalid"},
     {"event": "schedule", "active": "false"},
     {"event": "schedule", "active": "true", "mode": "dry-run"},
     {"event": "push"},
