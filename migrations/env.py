@@ -25,12 +25,12 @@ import models.security_model
 ALEMBIC_REVISION_LENGTH = 64
 
 
-def ensure_postgresql_revision_capacity(
+def ensure_revision_capacity(
     connection: Connection, migration_context: MigrationContext
 ) -> None:
     # Upgrade, downgrade and stamp supply a destination. Read-only commands
     # such as current and check must work with legacy version tables as-is.
-    if connection.dialect.name != "postgresql" or not migration_context.opts.get(
+    if connection.dialect.name not in {"postgresql", "mysql"} or not migration_context.opts.get(
         "destination_rev"
     ):
         return
@@ -64,6 +64,7 @@ def ensure_postgresql_revision_capacity(
             "version_num",
             schema=schema,
             existing_type=existing_type,
+            existing_nullable=column["nullable"],
             type_=String(ALEMBIC_REVISION_LENGTH),
         )
 
@@ -88,7 +89,7 @@ def run_migrations():
         with context.begin_transaction():
             # The revision must fit before Alembic records it, including when
             # stamping a legacy database. Keep historical revision IDs intact.
-            ensure_postgresql_revision_capacity(connection, context.get_context())
+            ensure_revision_capacity(connection, context.get_context())
             context.run_migrations()
 
 

@@ -174,6 +174,13 @@ def fresh_scenario(url, engine):
 
 def legacy_scenario(url, engine, *, mysql_index=False):
     seed_legacy(engine, mysql_index=mysql_index)
+    if mysql_index:
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+            ))
+        cli(url, "current")
+        assert sa.inspect(engine).get_columns("alembic_version")[0]["type"].length == 32
     before = snapshot(engine)
     cli(url, "upgrade", "head")
     assert_head(url, engine)
@@ -186,7 +193,9 @@ def legacy_scenario(url, engine, *, mysql_index=False):
     assert snapshot(engine) == before
     assert user_flags(engine)[1][1:] == (False, 0)
     if mysql_index:
-        indexes = sa.inspect(engine).get_indexes("accounts")
+        inspector = sa.inspect(engine)
+        assert inspector.get_columns("alembic_version")[0]["type"].length == 64
+        indexes = inspector.get_indexes("accounts")
         assert not any("contact" in (i.get("column_names") or []) for i in indexes)
         # Ensure unrelated drift is still detected.
         with engine.begin() as conn:
