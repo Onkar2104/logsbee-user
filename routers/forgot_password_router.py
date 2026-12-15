@@ -10,6 +10,7 @@ from schemas.forgot_password_schema import (
     ForgotPasswordRequest,
     ResetPasswordRequest,
 )
+from schemas.verification_schema import OtpSubmissionResponse
 
 router = APIRouter(
     prefix="/api/auth/forgot-password",
@@ -17,7 +18,12 @@ router = APIRouter(
 )
 
 
-@router.post("/send-otp")
+@router.post(
+    "/send-otp",
+    response_model=OtpSubmissionResponse,
+    summary="Request a password recovery code",
+    description="Returns a generic response to preserve account privacy.",
+)
 @limiter.limit("5/minute")
 def send_otp(
     request: Request,

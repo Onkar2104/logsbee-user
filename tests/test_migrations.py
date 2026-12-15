@@ -32,6 +32,78 @@ def sqlite_url(tmp_path):
     return sa.URL.create("sqlite", database=str(tmp_path / "identity.sqlite")).render_as_string(hide_password=False)
 
 
+@pytest.fixture
+def postgresql_schema_url():
+    configured_url = os.environ.get("LOGSBEE_TEST_POSTGRESQL_LEGACY_URL")
+    if not configured_url:
+        pytest.skip("Set LOGSBEE_TEST_POSTGRESQL_LEGACY_URL to run PostgreSQL revision tests")
+    url = sa.make_url(configured_url)
+    assert url.drivername == "postgresql+psycopg"
+    assert url.host in {"localhost", "127.0.0.1", "::1"}
+    assert (url.database or "").startswith("logsbee_test_")
+    assert not url.query
+
+    schema = f"identity_migration_{uuid.uuid4().hex}"
+    engine = sa.create_engine(url)
+    try:
+        with engine.begin() as connection:
+            assert connection.scalar(sa.text("SELECT current_database()")) == url.database
+            connection.execute(sa.schema.CreateSchema(schema))
+        try:
+            yield url.update_query_dict(
+                {"options": f"-csearch_path={schema}"},
+            ).render_as_string(hide_password=False)
+        finally:
+            with engine.begin() as connection:
+                connection.execute(sa.schema.DropSchema(schema, cascade=True))
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.parametrize("starting_revision", [
+    "0001_initial_schema",
+    "0002_user_session_fields",
+    "0003_account_security",
+    "0004_registration_pending",
+    "0004_simplify_account_registration",
+])
+def test_postgresql_upgrades_preserve_historical_revisions_and_rows(
+    postgresql_schema_url, starting_revision,
+):
+    engine = sa.create_engine(postgresql_schema_url)
+    try:
+        seed_legacy(engine)
+        before = snapshot(engine)
+        cli(postgresql_schema_url, "upgrade", starting_revision)
+        if len(starting_revision) <= 32:
+            # Recreate the width Alembic used before this fix.
+            with engine.begin() as connection:
+                connection.execute(sa.text(
+                    "ALTER TABLE alembic_version ALTER COLUMN version_num TYPE varchar(32)"
+                ))
+            assert starting_revision in cli(postgresql_schema_url, "current")
+            assert sa.inspect(engine).get_columns("alembic_version")[0]["type"].length == 32
+        cli(postgresql_schema_url, "upgrade", "head")
+        assert_head(postgresql_schema_url, engine)
+        assert sa.inspect(engine).get_columns("alembic_version")[0]["type"].length == 64
+        assert snapshot(engine) == before
+    finally:
+        engine.dispose()
+
+
+def test_postgresql_stamps_long_revision_without_applying_schema_migrations(postgresql_schema_url):
+    engine = sa.create_engine(postgresql_schema_url)
+    try:
+        cli(postgresql_schema_url, "stamp", "0004_simplify_account_registration")
+        with engine.connect() as connection:
+            assert connection.scalar(sa.text(
+                "SELECT version_num FROM alembic_version"
+            )) == "0004_simplify_account_registration"
+        assert sa.inspect(engine).get_table_names() == ["alembic_version"]
+    finally:
+        engine.dispose()
+
+
 def seed_legacy(engine, *, mysql_index=False):
     Baseline.metadata.create_all(engine)
     accounts = Baseline.metadata.tables["accounts"]
@@ -102,6 +174,13 @@ def fresh_scenario(url, engine):
 
 def legacy_scenario(url, engine, *, mysql_index=False):
     seed_legacy(engine, mysql_index=mysql_index)
+    if mysql_index:
+        with engine.begin() as conn:
+            conn.execute(sa.text(
+                "CREATE TABLE alembic_version (version_num VARCHAR(32) NOT NULL PRIMARY KEY)"
+            ))
+        cli(url, "current")
+        assert sa.inspect(engine).get_columns("alembic_version")[0]["type"].length == 32
     before = snapshot(engine)
     cli(url, "upgrade", "head")
     assert_head(url, engine)
@@ -114,7 +193,9 @@ def legacy_scenario(url, engine, *, mysql_index=False):
     assert snapshot(engine) == before
     assert user_flags(engine)[1][1:] == (False, 0)
     if mysql_index:
-        indexes = sa.inspect(engine).get_indexes("accounts")
+        inspector = sa.inspect(engine)
+        assert inspector.get_columns("alembic_version")[0]["type"].length == 64
+        indexes = inspector.get_indexes("accounts")
         assert not any("contact" in (i.get("column_names") or []) for i in indexes)
         # Ensure unrelated drift is still detected.
         with engine.begin() as conn:

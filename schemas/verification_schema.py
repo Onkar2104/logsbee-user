@@ -13,3 +13,13 @@ class OTPRequest(BaseModel):
 
 class VerificationResponse(BaseModel):
     message: str
+
+
+class OtpSubmissionResponse(VerificationResponse):
+    resend_cooldown_seconds: int
+    expires_in_seconds: int
+    max_attempts: int
+
+
+class EmailVerificationResponse(VerificationResponse):
+    is_email_verified: bool

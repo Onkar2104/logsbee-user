@@ -14,8 +14,11 @@ class UserRepository:
         return db.scalar(select(User).where(User.id == user_id))
 
     @staticmethod
-    def get_by_email(db: Session, email: str):
-        return db.scalar(select(User).where(User.email == email))
+    def get_by_email(db: Session, email: str, *, for_update: bool = False):
+        statement = select(User).where(User.email == email)
+        if for_update:
+            statement = statement.execution_options(populate_existing=True).with_for_update()
+        return db.scalar(statement)
 
     @staticmethod
     def email_exists(db: Session, email: str, exclude_user_id: uuid.UUID) -> bool:

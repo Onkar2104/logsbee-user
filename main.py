@@ -1,3 +1,5 @@
+from contextlib import asynccontextmanager
+
 from core.performance import PerformanceMiddleware
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -5,6 +7,7 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
+from core.external_email_client import close_external_email_client, start_email_delivery
 
 from core.database import engine
 from models.base import Base
@@ -43,7 +46,16 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 
-app = FastAPI(title="User Management API")
+@asynccontextmanager
+async def email_delivery_lifespan(_application: FastAPI):
+    start_email_delivery()
+    try:
+        yield
+    finally:
+        close_external_email_client()
+
+
+app = FastAPI(title="User Management API", lifespan=email_delivery_lifespan)
 app.add_middleware(PerformanceMiddleware)
 
 # CORS origins are configured through CORS_ORIGINS in the environment.

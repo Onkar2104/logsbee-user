@@ -6,7 +6,6 @@ from datetime import timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import select
 
 from core.config import settings
 from core.security import hash_password, verify_password
@@ -14,7 +13,12 @@ from models.password_reset_otp_model import PasswordResetOTP
 from repositories.user_repository import UserRepository
 from repositories.password_reset_repository import PasswordResetRepository
 from repositories.password_history_repository import PasswordHistoryRepository
-from providers.email_provider import EmailProvider, email_configuration_issues, delivery_failure_reason
+from core.external_email_client import EmailSubmissionUnknown
+from services.email_delivery_router import (
+    email_failure_category,
+    recovery_email_configuration_issues,
+    send_identity_otp,
+)
 from services.account_security_service import eligible, lock_user, revoke_all, now_utc
 
 logger = logging.getLogger("uvicorn.error").getChild(__name__)
@@ -36,7 +40,7 @@ class ForgotPasswordService:
     @staticmethod
     def send_otp(db: Session, email: str):
         # Configuration checks are identical for known and unknown addresses.
-        issues = email_configuration_issues()
+        issues = recovery_email_configuration_issues()
         if len(settings.otp_hash_secret) < 32:
             issues.append("OTP_HASH_SECRET (minimum 32 characters)")
         if issues:
@@ -53,68 +57,71 @@ class ForgotPasswordService:
             )
         }
 
-        user = UserRepository.get_by_email(db, email.strip().lower())
+        user = UserRepository.get_by_email(db, email.strip().lower(), for_update=True)
 
         if not eligible(user):
             logger.info("Password recovery request suppressed: unknown or ineligible account")
             return generic_response
-        user = lock_user(db, user.id)
-        if not eligible(user):
-            logger.info("Password recovery request suppressed: account no longer eligible")
-            return generic_response
-
         now = now_utc()
 
-        latest = PasswordResetRepository.get_latest(db, user.id)
+        latest_created_at, recent_count = PasswordResetRepository.get_issuance_window(
+            db, user.id, now - timedelta(hours=1), settings.otp_max_sends_per_hour
+        )
 
-        if latest and (
-            now - latest.created_at.replace(tzinfo=None)
+        if latest_created_at and (
+            now - latest_created_at.replace(tzinfo=None)
         ).total_seconds() < settings.otp_resend_cooldown_seconds:
             logger.info("Password recovery request suppressed: resend cooldown")
             return generic_response
 
-        # Locking read avoids stale MySQL repeatable-read snapshots.
-        recent = db.scalars(select(PasswordResetOTP.id).where(
-            PasswordResetOTP.user_id == user.id,
-            PasswordResetOTP.created_at >= now - timedelta(hours=1),
-        ).limit(settings.otp_max_sends_per_hour).with_for_update()).all()
-        if len(recent) >= settings.otp_max_sends_per_hour:
+        if recent_count >= settings.otp_max_sends_per_hour:
             logger.info("Password recovery request suppressed: hourly send quota")
             return generic_response
         otp = f"{secrets.randbelow(1_000_000):06d}"
 
+        expires_at = now + timedelta(seconds=settings.otp_expiry_seconds)
+        recipient = user.email
         record = PasswordResetOTP(
             user_id=user.id,
             otp_hash=ForgotPasswordService._hash_otp(
                 user.id, otp
             ),
             created_at=now,
-            expires_at=now + timedelta(
-                seconds=settings.otp_expiry_seconds
-            ),
+            expires_at=expires_at,
             attempts=0,
         )
 
         try:
-            PasswordResetRepository.invalidate_pending(db, user.id)
+            if latest_created_at is not None:
+                PasswordResetRepository.invalidate_pending(db, user.id)
             PasswordResetRepository.create(db, record)
+            if settings.email_delivery_mode == "external":
+                email_event_id = str(record.id)
             db.commit()
         except Exception:
             db.rollback()
             raise
 
         try:
-            EmailProvider.send_otp(user.email, otp)
+            send_identity_otp(
+                recipient if settings.email_delivery_mode == "external" else user.email,
+                otp, "password_reset_otp",
+                email_event_id if settings.email_delivery_mode == "external" else "",
+                now, expires_at,
+            )
         except Exception as exc:
             logger.error("Password recovery OTP delivery failed: provider=%s reason=%s",
-                         settings.email_provider.strip().lower(), delivery_failure_reason(exc))
+                         settings.email_delivery_mode if settings.email_delivery_mode == "external" else settings.email_provider.strip().lower(),
+                         email_failure_category(exc))
             db.rollback()
+            if isinstance(exc, EmailSubmissionUnknown):
+                return generic_response
             # Failed delivery still consumes send quota and cooldown.
             record.consumed_at = now_utc()
             db.commit()
             return generic_response
 
-        logger.info("Password recovery OTP accepted by email provider")
+        logger.info("Password recovery OTP accepted by configured email transport")
         return generic_response
 
     @staticmethod

@@ -55,3 +55,7 @@ python -m services.security_notification_worker
 ```
 
 Dry-run reports eligible registrations and reminders without sending email or changing rows. Apply uses the shared PostgreSQL advisory lock. Production CRON remains disabled during development.
+
+## Centralized email mode
+
+In the `identity-security-cron` environment, set `SECURITY_CRON_EMAIL_DELIVERY_MODE=external`, `EMAIL_SERVICE_BASE_URL` to the HTTPS API root ending in `/api/v1`, and the registered identity through `EMAIL_SERVICE_CLIENT_NAME` and `EMAIL_SERVICE_KEY_ID`. `EMAIL_SERVICE_TIMEOUT_SECONDS` defaults to 5 seconds. Set the private PEM as the environment secret `EMAIL_SERVICE_PRIVATE_KEY_PEM`. The runner exposes it through a restricted temporary file for the duration of the job. Use the identity backend's registered product and the `email:send` permission. Set `FRONTEND_APP_URL` when registration expiration reminders are enabled. Existing schedules and job flags still govern submissions. Queued rows record successful submission without setting the delivery timestamp.

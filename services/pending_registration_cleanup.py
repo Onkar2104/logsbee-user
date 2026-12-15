@@ -13,7 +13,8 @@ from models.user_model import User
 from models.user_product_model import UserProduct
 from models.user_role_model import UserRole
 from core.config import settings
-from providers.email_provider import EmailProvider, delivery_failure_reason
+from core.external_email_client import EmailSubmissionRejected
+from services.email_delivery_router import email_failure_category, send_registration_expiration_email
 
 log = logging.getLogger(__name__)
 
@@ -162,6 +163,7 @@ def send_registration_expiration_reminders(db, now, *, dry_run=False, limit=100)
             Account.registration_expires_at > now,
             Account.registration_expires_at <= window_end,
             Account.registration_reminder_sent_at.is_(None),
+            (Account.registration_reminder_status.is_(None) | (Account.registration_reminder_status != "queued")),
             Account.registration_reminder_attempts < 5,
             (Account.registration_reminder_next_attempt_at.is_(None)
              | (Account.registration_reminder_next_attempt_at <= now)),
@@ -173,7 +175,7 @@ def send_registration_expiration_reminders(db, now, *, dry_run=False, limit=100)
     if dry_run:
         return {"reminders_due": len(rows), "reminders_sent": 0, "reminders_failed": 0}
 
-    sent = failed = 0
+    sent = queued = failed = 0
     for account in rows:
         admin = db.scalar(
             select(User)
@@ -210,24 +212,34 @@ def send_registration_expiration_reminders(db, now, *, dry_run=False, limit=100)
             + "&admin=" + str(admin.id)
         )
         try:
-            EmailProvider.send_registration_expiration_reminder(
+            if not settings.frontend_app_url:
+                raise EmailSubmissionRejected("FRONTEND_APP_URL is required for registration reminders")
+            accepted_by_queue = send_registration_expiration_email(
                 admin.email,
                 " ".join(filter(None, (admin.first_name, admin.last_name))),
                 account.name,
-                expires_at.strftime("%d %b %Y, %H:%M UTC"),
+                expires_at,
                 verify_url,
+                account.account_id,
             )
-            account.registration_reminder_status = "sent"
-            account.registration_reminder_sent_at = now
+            if accepted_by_queue:
+                account.registration_reminder_status = "queued"
+                queued += 1
+            else:
+                account.registration_reminder_status = "sent"
+                account.registration_reminder_sent_at = now
+                sent += 1
             account.registration_reminder_next_attempt_at = None
             db.commit()
-            sent += 1
         except Exception as exc:
             account.registration_reminder_status = "failed"
-            account.registration_reminder_last_error = delivery_failure_reason(exc)[:40]
+            account.registration_reminder_last_error = email_failure_category(exc)[:40]
             delay = min(20, 5 * (2 ** max(0, account.registration_reminder_attempts - 1)))
             account.registration_reminder_next_attempt_at = now + timedelta(minutes=delay)
             db.commit()
             failed += 1
             log.warning("Registration reminder delivery failed for account_id=%s", account.account_id)
-    return {"reminders_due": len(rows), "reminders_sent": sent, "reminders_failed": failed}
+    counts = {"reminders_due": len(rows), "reminders_sent": sent, "reminders_failed": failed}
+    if settings.email_delivery_mode == "external":
+        counts["reminders_queued"] = queued
+    return counts

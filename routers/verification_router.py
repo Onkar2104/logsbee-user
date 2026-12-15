@@ -6,6 +6,8 @@ from uuid import UUID
 from core.database import get_db
 from schemas.verification_schema import (
     OTPRequest,
+    EmailVerificationResponse,
+    OtpSubmissionResponse,
     VerificationResponse,
 )
 from controllers.verification_controller import VerificationController
@@ -26,7 +28,12 @@ def manage_two_factor_email(
     raise HTTPException(409, "Use the password-confirmed security settings flow.")
 
 
-@router.post("/me/verification/email")
+@router.post(
+    "/me/verification/email",
+    response_model=EmailVerificationResponse | OtpSubmissionResponse,
+    summary="Request an email verification code or verify the submitted code",
+    responses={502: {"description": "Email submission failed or could not be confirmed"}},
+)
 @limiter.limit("5/minute")
 def verify_my_email(
     request: Request,
@@ -45,6 +52,8 @@ def verify_my_email(
 @router.post(
     "/{user_id}/verification/email",
     response_model=VerificationResponse,
+    summary="Request or verify a registration email code",
+    responses={502: {"description": "Email submission failed or could not be confirmed"}},
 )
 @limiter.limit("5/minute")
 def email_verification(

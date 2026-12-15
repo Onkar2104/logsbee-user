@@ -16,7 +16,8 @@ from models.employee_invitation_model import EmployeeInvitation
 from models.employee_audit_model import audit
 from models.user_model import User
 from models.user_role_model import UserRole
-from providers.email_provider import EmailProvider
+from core.config import settings
+from services.email_delivery_router import send_identity_otp
 from routers.employee_router import require_admin
 
 router = APIRouter(prefix="/api/employees/invite", tags=["Employee invitations"])
@@ -45,6 +46,12 @@ def allowed_role(db, role_id, account_id):
         raise HTTPException(400, "Invalid employee role.")
     return role
 
+class EmployeeInvitationOtpResponse(BaseModel):
+    invitation_id: uuid.UUID
+    expires_in: int
+    resend_after: int
+
+
 def issue(db, item, action):
     stamp = now()
     otp = f"{secrets.randbelow(1000000):06d}"
@@ -54,18 +61,26 @@ def issue(db, item, action):
     item.attempts = 0
     try:
         db.flush()
+        invitation_id = item.id
+        recipient = item.email
+        expires_at = item.expires_at
         audit(db, item.account_id, item.invited_by, None, action, {'invitation_id': str(item.id), 'role_id': str(item.role_id)})
         db.commit()
     except IntegrityError:
         db.rollback()
         raise HTTPException(409, "Invitation already exists.")
     try:
-        EmailProvider.send_otp(item.email, otp)
+        send_identity_otp(
+            recipient if settings.email_delivery_mode == "external" else item.email,
+            otp, "employee_invitation_otp",
+            f"{invitation_id}:{stamp.isoformat(timespec='microseconds')}",
+            stamp, expires_at,
+        )
     except Exception:
         raise HTTPException(503, "Email delivery failed. Retry after 60 seconds.")
-    return {"invitation_id": item.id, "expires_in": 300, "resend_after": 60}
+    return {"invitation_id": invitation_id, "expires_in": 300, "resend_after": 60}
 
-@router.post("")
+@router.post("", response_model=EmployeeInvitationOtpResponse, summary="Invite an employee by email")
 @limiter.limit("10/hour")
 def invite(request: Request, data: Invite, db: Session = Depends(get_db), admin=Depends(require_admin)):
     email = data.email.strip().lower()
@@ -80,7 +95,7 @@ def invite(request: Request, data: Invite, db: Session = Depends(get_db), admin=
     db.add(item)
     return issue(db, item, 'employee_invitation_created')
 
-@router.post("/{invitation_id}/resend")
+@router.post("/{invitation_id}/resend", response_model=EmployeeInvitationOtpResponse, summary="Resend an employee invitation code")
 @limiter.limit("3/minute")
 def resend(request: Request, invitation_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     item = db.scalar(select(EmployeeInvitation).where(EmployeeInvitation.id == invitation_id,
