@@ -6,7 +6,6 @@ from datetime import timedelta
 
 from fastapi import HTTPException
 from sqlalchemy.orm import Session
-from sqlalchemy import select
 
 from core.config import settings
 from core.security import hash_password, verify_password
@@ -58,32 +57,24 @@ class ForgotPasswordService:
             )
         }
 
-        user = UserRepository.get_by_email(db, email.strip().lower())
+        user = UserRepository.get_by_email(db, email.strip().lower(), for_update=True)
 
         if not eligible(user):
             logger.info("Password recovery request suppressed: unknown or ineligible account")
             return generic_response
-        user = lock_user(db, user.id)
-        if not eligible(user):
-            logger.info("Password recovery request suppressed: account no longer eligible")
-            return generic_response
-
         now = now_utc()
 
-        latest = PasswordResetRepository.get_latest(db, user.id)
+        latest_created_at, recent_count = PasswordResetRepository.get_issuance_window(
+            db, user.id, now - timedelta(hours=1), settings.otp_max_sends_per_hour
+        )
 
-        if latest and (
-            now - latest.created_at.replace(tzinfo=None)
+        if latest_created_at and (
+            now - latest_created_at.replace(tzinfo=None)
         ).total_seconds() < settings.otp_resend_cooldown_seconds:
             logger.info("Password recovery request suppressed: resend cooldown")
             return generic_response
 
-        # Locking read avoids stale MySQL repeatable-read snapshots.
-        recent = db.scalars(select(PasswordResetOTP.id).where(
-            PasswordResetOTP.user_id == user.id,
-            PasswordResetOTP.created_at >= now - timedelta(hours=1),
-        ).limit(settings.otp_max_sends_per_hour).with_for_update()).all()
-        if len(recent) >= settings.otp_max_sends_per_hour:
+        if recent_count >= settings.otp_max_sends_per_hour:
             logger.info("Password recovery request suppressed: hourly send quota")
             return generic_response
         otp = f"{secrets.randbelow(1_000_000):06d}"
@@ -101,10 +92,10 @@ class ForgotPasswordService:
         )
 
         try:
-            PasswordResetRepository.invalidate_pending(db, user.id)
+            if latest_created_at is not None:
+                PasswordResetRepository.invalidate_pending(db, user.id)
             PasswordResetRepository.create(db, record)
             if settings.email_delivery_mode == "external":
-                db.flush()
                 email_event_id = str(record.id)
             db.commit()
         except Exception:

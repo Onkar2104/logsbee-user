@@ -224,6 +224,26 @@ def test_recovery_configured_cooldown_quota_and_expiry(db, recovery):
     assert all(row.consumed_at is not None for row in db.scalars(select(PasswordResetOTP)))
 
 
+def test_recovery_insert_failure_preserves_previous_otp(db, recovery, monkeypatch):
+    from models.password_reset_otp_model import PasswordResetOTP
+    from repositories.password_reset_repository import PasswordResetRepository
+
+    service, user, sent, clock = recovery
+    service.send_otp(db, user.email)
+    clock[0] += timedelta(seconds=18)
+
+    def fail_insert(session, record):
+        raise RuntimeError("synthetic insert failure")
+
+    monkeypatch.setattr(PasswordResetRepository, "create", fail_insert)
+    with pytest.raises(RuntimeError, match="synthetic insert failure"):
+        service.send_otp(db, user.email)
+
+    assert not db.in_transaction()
+    assert db.scalars(select(PasswordResetOTP)).one().consumed_at is None
+    assert len(sent) == 1
+
+
 def test_recovery_max_attempts_consumes_code(db, recovery):
     from models.password_reset_otp_model import PasswordResetOTP
     service, user, sent, _ = recovery
