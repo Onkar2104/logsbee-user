@@ -11,6 +11,11 @@ from fastapi import HTTPException
 def db(monkeypatch):
     monkeypatch.setenv("JWT_SECRET_KEY", "account-security-test-only-not-for-production")
     monkeypatch.setenv("OTP_HASH_SECRET", "test-otp-secret-never-use-in-production")
+    # These tests mock the internal provider, never the external email queue.
+    # Override both initial settings loading and an already imported singleton.
+    monkeypatch.setenv("EMAIL_DELIVERY_MODE", "internal")
+    from core.config import settings
+    monkeypatch.setattr(settings, "email_delivery_mode", "internal")
     from models import register_all
     from models.base import Base
     engine = create_engine("sqlite://")

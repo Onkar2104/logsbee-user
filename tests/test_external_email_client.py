@@ -1,6 +1,7 @@
 """Verify external email configuration, signing, and the queue contract."""
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -18,6 +19,16 @@ from pydantic import ValidationError
 
 from core import external_email_client as client_module
 from core.email_delivery_settings import EmailDeliverySettings
+
+
+@pytest.fixture(autouse=True)
+def isolate_email_delivery_environment(monkeypatch):
+    # Exercise defaults and explicit inputs, not the developer's credentials
+    # or loopback opt-in. Include mixed-case environment keys on POSIX.
+    fields = {name.casefold() for name in EmailDeliverySettings.model_fields}
+    for name in list(os.environ):
+        if name.casefold() in fields:
+            monkeypatch.delenv(name)
 
 
 @pytest.fixture
