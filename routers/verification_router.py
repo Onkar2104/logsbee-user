@@ -13,13 +13,17 @@ from schemas.verification_schema import (
 from controllers.verification_controller import VerificationController
 from core.auth_dependencies import get_current_user
 
+from core.openapi_responses import api_responses
+
 router = APIRouter(
     prefix="/api/users",
     tags=["Verification"],
 )
 
 
-@router.post("/me/two-factor/email")
+@router.post("/me/two-factor/email", deprecated=True, status_code=409,
+    responses=api_responses(401, 403, 409, 422),
+)
 def manage_two_factor_email(
     request: OTPRequest,
     db: Session = Depends(get_db),
@@ -32,7 +36,7 @@ def manage_two_factor_email(
     "/me/verification/email",
     response_model=EmailVerificationResponse | OtpSubmissionResponse,
     summary="Request an email verification code or verify the submitted code",
-    responses={502: {"description": "Email submission failed or could not be confirmed"}},
+    responses=api_responses(400, 401, 403, 404, 410, 422, 429, 502),
 )
 @limiter.limit("5/minute")
 def verify_my_email(
@@ -53,7 +57,7 @@ def verify_my_email(
     "/{user_id}/verification/email",
     response_model=VerificationResponse,
     summary="Request or verify a registration email code",
-    responses={502: {"description": "Email submission failed or could not be confirmed"}},
+    responses=api_responses(400, 403, 404, 410, 422, 429, 502),
 )
 @limiter.limit("5/minute")
 def email_verification(
@@ -91,7 +95,9 @@ def email_verification(
 #     )
 
 
-@router.delete("/me/two-factor")
+@router.delete("/me/two-factor", deprecated=True, status_code=409,
+    responses=api_responses(401, 403, 409),
+)
 def disable_two_factor(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),

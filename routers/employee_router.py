@@ -19,6 +19,9 @@ from core.user_permissions import is_account_admin
 from models.user_model import User
 from schemas.user_schema import UserResponse
 
+from core.openapi_responses import api_responses
+from schemas import response_schema as contracts
+
 router = APIRouter(prefix="/api/employees", tags=["Employees"])
 
 def require_admin(user=Depends(get_current_user)):
@@ -26,7 +29,9 @@ def require_admin(user=Depends(get_current_user)):
         raise HTTPException(403, "Organization administrator access required.")
     return user
 
-@router.get("/")
+@router.get("/",
+    responses=api_responses(401, 403, 422, success=contracts.PaginatedResponse[contracts.EmployeeResponse]),
+)
 def list_employees(
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -53,7 +58,9 @@ def list_employees(
                            "total_pages": (total+page_size-1)//page_size,
                            "has_next": page*page_size < total, "has_previous": page > 1}}
 
-@router.get("/activity")
+@router.get("/activity",
+    responses=api_responses(401, 403, 422, success=contracts.PaginatedResponse[contracts.EmployeeActivityResponse]),
+)
 def activity(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100),
              db: Session = Depends(get_db), admin=Depends(require_admin)):
     q = db.query(EmployeeAudit).filter_by(account_id=admin.account_id)
@@ -65,7 +72,9 @@ def activity(page: int = Query(1, ge=1), page_size: int = Query(10, ge=1, le=100
             "pagination": {"page": page, "page_size": page_size, "total_records": total,
                            "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size<total, "has_previous": page>1}}
 
-@router.get("/{employee_id}")
+@router.get("/{employee_id}",
+    responses=api_responses(401, 403, 404, 422, success=contracts.EmployeeResponse),
+)
 def employee_details(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     user = db.scalar(select(User).where(User.id == employee_id, User.account_id == admin.account_id))
     if user is None:
@@ -88,11 +97,15 @@ def change_status(db, admin, employee_id, active):
         db.commit()
     return {"id": user.id, "is_active": user.is_active}
 
-@router.post("/{employee_id}/deactivate")
+@router.post("/{employee_id}/deactivate",
+    responses=api_responses(401, 403, 404, 422, success=contracts.EmployeeStatusResponse),
+)
 def deactivate(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     return change_status(db, admin, employee_id, False)
 
-@router.post("/{employee_id}/activate")
+@router.post("/{employee_id}/activate",
+    responses=api_responses(401, 403, 404, 422, success=contracts.EmployeeStatusResponse),
+)
 def activate(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     return change_status(db, admin, employee_id, True)
 
@@ -115,7 +128,9 @@ class EmployeeUpdate(BaseModel):
             raise ValueError("Name cannot be empty.")
         return value.strip()
 
-@router.patch("/{employee_id}")
+@router.patch("/{employee_id}",
+    responses=api_responses(400, 401, 403, 404, 422, success=contracts.EmployeeResponse),
+)
 def update_employee(employee_id: uuid.UUID, data: EmployeeUpdate,
                     db: Session = Depends(get_db), admin=Depends(require_admin)):
     user = db.scalar(select(User).where(User.id == employee_id,
@@ -152,7 +167,9 @@ def update_employee(employee_id: uuid.UUID, data: EmployeeUpdate,
             "is_active": user.is_active, "role_name": user.user_role.name if user.user_role else None}
 
 
-@router.post("/{employee_id}/restore")
+@router.post("/{employee_id}/restore",
+    responses=api_responses(401, 403, 404, 409, 422, success=contracts.EmployeeDeletionResponse),
+)
 def restore_employee(employee_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     user = db.scalar(select(User).where(User.id == employee_id,
                      User.account_id == admin.account_id).with_for_update())
@@ -182,7 +199,9 @@ class NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         return None
 
-@router.delete("/{employee_id}")
+@router.delete("/{employee_id}",
+    responses=api_responses(401, 403, 404, 409, 422, 503, success=contracts.EmployeeDeletionResponse),
+)
 def delete_employee(employee_id: uuid.UUID, db: Session = Depends(get_db),
                     admin=Depends(require_admin),
                     credentials: HTTPAuthorizationCredentials = Depends(security)):

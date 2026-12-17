@@ -7,6 +7,8 @@ from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
+from core.openapi_responses import api_responses
+from schemas.response_schema import HealthResponse
 from core.external_email_client import close_external_email_client, start_email_delivery
 
 from core.database import engine
@@ -55,7 +57,11 @@ async def email_delivery_lifespan(_application: FastAPI):
         close_external_email_client()
 
 
-app = FastAPI(title="User Management API", lifespan=email_delivery_lifespan)
+app = FastAPI(
+    title="LogsBee User API",
+    description="Identity, organization, employee, authentication and account security API. Response schemas document the existing JSON contracts; browser refresh credentials remain in HttpOnly cookies. See individual operations for status-specific responses.",
+    lifespan=email_delivery_lifespan,
+)
 app.add_middleware(PerformanceMiddleware)
 
 # CORS origins are configured through CORS_ORIGINS in the environment.
@@ -100,7 +106,7 @@ app.include_router(auth_router)
 app.include_router(browser_session_router)
 
 
-@app.get("/health")
+@app.get("/health", response_model=HealthResponse, tags=["Health"], responses=api_responses())
 def health_check():
     return {"status": "healthy"}
 

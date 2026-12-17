@@ -20,6 +20,9 @@ from core.config import settings
 from services.email_delivery_router import send_identity_otp
 from routers.employee_router import require_admin
 
+from core.openapi_responses import api_responses
+from schemas import response_schema as contracts
+
 router = APIRouter(prefix="/api/employees/invite", tags=["Employee invitations"])
 
 class Invite(BaseModel):
@@ -80,7 +83,9 @@ def issue(db, item, action):
         raise HTTPException(503, "Email delivery failed. Retry after 60 seconds.")
     return {"invitation_id": invitation_id, "expires_in": 300, "resend_after": 60}
 
-@router.post("", response_model=EmployeeInvitationOtpResponse, summary="Invite an employee by email")
+@router.post("", response_model=EmployeeInvitationOtpResponse, summary="Invite an employee by email",
+    responses=api_responses(400, 401, 403, 409, 422, 503),
+)
 @limiter.limit("10/hour")
 def invite(request: Request, data: Invite, db: Session = Depends(get_db), admin=Depends(require_admin)):
     email = data.email.strip().lower()
@@ -95,7 +100,9 @@ def invite(request: Request, data: Invite, db: Session = Depends(get_db), admin=
     db.add(item)
     return issue(db, item, 'employee_invitation_created')
 
-@router.post("/{invitation_id}/resend", response_model=EmployeeInvitationOtpResponse, summary="Resend an employee invitation code")
+@router.post("/{invitation_id}/resend", response_model=EmployeeInvitationOtpResponse, summary="Resend an employee invitation code",
+    responses=api_responses(400, 401, 403, 404, 409, 422, 429, 503),
+)
 @limiter.limit("3/minute")
 def resend(request: Request, invitation_id: uuid.UUID, db: Session = Depends(get_db), admin=Depends(require_admin)):
     item = db.scalar(select(EmployeeInvitation).where(EmployeeInvitation.id == invitation_id,
@@ -108,7 +115,9 @@ def resend(request: Request, invitation_id: uuid.UUID, db: Session = Depends(get
     item.invited_by = admin.id
     return issue(db, item, 'employee_invitation_reissued')
 
-@router.post("/verify")
+@router.post("/verify",
+    responses=api_responses(400, 409, 422, success=contracts.MessageResponse),
+)
 @limiter.limit("5/minute")
 def accept(request: Request, data: Accept, db: Session = Depends(get_db)):
     item = db.scalar(select(EmployeeInvitation).where(EmployeeInvitation.email == data.email.strip().lower()).with_for_update())
@@ -137,7 +146,9 @@ def accept(request: Request, data: Accept, db: Session = Depends(get_db)):
     return {"message": "Employee account created. You can now sign in."}
 
 
-@router.get("")
+@router.get("",
+    responses=api_responses(401, 403, 422, success=contracts.PaginatedResponse[contracts.InvitationResponse]),
+)
 def list_invitations(page: int = Query(1, ge=1),
                      page_size: int = Query(10, ge=1, le=100),
                      search: str = Query("", max_length=255),
@@ -174,7 +185,9 @@ def list_invitations(page: int = Query(1, ge=1),
         "total_pages": (total+page_size-1)//page_size,
         "has_next": page*page_size < total, "has_previous": page > 1}}
 
-@router.delete("/{invitation_id}")
+@router.delete("/{invitation_id}",
+    responses=api_responses(401, 403, 404, 409, 422, success=contracts.InvitationCancelledResponse),
+)
 def cancel_invitation(invitation_id: uuid.UUID, db: Session = Depends(get_db),
                       admin=Depends(require_admin)):
     item = db.scalar(select(EmployeeInvitation).where(

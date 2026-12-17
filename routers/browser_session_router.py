@@ -13,6 +13,9 @@ from schemas.auth_schema import LoginRequest, VerifyLoginOTPRequest
 from services.auth_service import LoginService
 from services.account_security_service import create_session, rotate_refresh, token_digest, lock_user, now_utc, event
 
+from core.openapi_responses import api_responses, BROWSER_LOGIN_EXAMPLES, BROWSER_TOKEN_EXAMPLE
+from schemas import response_schema as contracts
+
 router = APIRouter(prefix="/api/auth/session", tags=["Browser sessions"])
 COOKIE = "docsbee_refresh"
 
@@ -39,7 +42,9 @@ def cookie_response(response, tokens):
     response.headers["Cache-Control"] = "no-store"
     return {"access_token": access, "token_type": "bearer", "requires_2fa": False}
 
-@router.post("/password")
+@router.post("/password",
+    responses=api_responses(400, 401, 403, 422, 429, 502, 503, success=contracts.BrowserTokenResponse | contracts.BrowserOtpChallengeResponse, examples=BROWSER_LOGIN_EXAMPLES, cookie=True, description="Access token or email challenge; refresh is handled by the cookie"),
+)
 @limiter.limit("5/minute")
 def browser_login(request: Request, response: Response, data: LoginRequest, db: Session = Depends(get_db)):
     check_origin(request)
@@ -47,7 +52,9 @@ def browser_login(request: Request, response: Response, data: LoginRequest, db: 
     return LoginService.login(db, str(data.email).lower(), data.password.get_secret_value(),
         issue_tokens=lambda user, version: cookie_response(response, create_session(db, user.id, version, request.headers.get("user-agent"))))
 
-@router.post("/verify-otp")
+@router.post("/verify-otp",
+    responses=api_responses(400, 401, 403, 422, 429, 503, success=contracts.BrowserTokenResponse, examples=BROWSER_TOKEN_EXAMPLE, cookie=True),
+)
 @limiter.limit("5/minute")
 def browser_verify(request: Request, response: Response, data: VerifyLoginOTPRequest, db: Session = Depends(get_db)):
     check_origin(request)
@@ -56,13 +63,17 @@ def browser_verify(request: Request, response: Response, data: VerifyLoginOTPReq
     return LoginService.verify_login_otp(db, data.challenge_id, data.otp,
         issue_tokens=lambda user, version: cookie_response(response, create_session(db, user.id, version, request.headers.get("user-agent"))))
 
-@router.post("/refresh")
+@router.post("/refresh",
+    responses=api_responses(401, 403, 429, 503, success=contracts.BrowserTokenResponse, examples=BROWSER_TOKEN_EXAMPLE, cookie=True),
+)
 @limiter.limit("30/minute")
 def browser_refresh(request: Request, response: Response, db: Session = Depends(get_db)):
     check_origin(request)
     return cookie_response(response, rotate_refresh(db, request.cookies.get(COOKIE)))
 
-@router.post("/logout")
+@router.post("/logout",
+    responses=api_responses(403, 409, 422, 429, 503, success=contracts.MessageResponse, cookie=True),
+)
 @limiter.limit("15/minute")
 def browser_logout(request: Request, response: Response, data: LogoutRequest, db: Session = Depends(get_db)):
     check_origin(request)
