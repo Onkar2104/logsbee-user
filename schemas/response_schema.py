@@ -9,6 +9,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 from schemas.user_schema import UserResponse
+# Compatibility imports for callers of the previous Swagger-only models.
+from core.api_errors import ApiError as ErrorResponse, ValidationIssue, ValidationErrorResponse, RateLimitResponse  # noqa: F401
 
 
 class MessageResponse(BaseModel):
@@ -214,19 +216,3 @@ class SecurityPreferenceResponse(BaseModel):
     new_login_alerts: bool
 
 
-class ErrorResponse(BaseModel):
-    detail: str = Field(description="Existing API error message; handle the HTTP status rather than matching this text.")
-
-
-class ValidationIssue(BaseModel):
-    type: str
-    loc: list[str | int]
-    msg: str
-
-
-class ValidationErrorResponse(BaseModel):
-    detail: list[ValidationIssue] = Field(description="Field errors; submitted values and validation context are not returned.")
-
-
-class RateLimitResponse(BaseModel):
-    error: str = Field(description="SlowAPI request rate-limit message.")

@@ -1,3 +1,4 @@
+from core.api_errors import CodedHTTPException, ErrorCode
 import hashlib
 import hmac
 import secrets
@@ -136,9 +137,10 @@ class ForgotPasswordService:
         if user:
             user = lock_user(db, user.id)
         if not eligible(user):
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=400,
                 detail="Invalid or expired OTP",
+                code=ErrorCode.INVALID_OTP,
             )
 
         now = now_utc()
@@ -161,11 +163,12 @@ class ForgotPasswordService:
                            or record.attempts >= settings.otp_max_attempts):
                 record.consumed_at = now
                 db.commit()
-                raise HTTPException(400, "Invalid or expired OTP")
+                raise CodedHTTPException(400, "Invalid or expired OTP", code=ErrorCode.INVALID_OTP)
             if not record:
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=400,
                     detail="Invalid or expired OTP",
+                    code=ErrorCode.INVALID_OTP,
                 )
 
             submitted_hash = ForgotPasswordService._hash_otp(
@@ -179,9 +182,10 @@ class ForgotPasswordService:
                 if record.attempts >= settings.otp_max_attempts:
                     record.consumed_at = now
                 db.commit()
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=400,
                     detail="Invalid or expired OTP",
+                    code=ErrorCode.INVALID_OTP,
                 )
 
             if verify_password(new_password, user.password_hash):

@@ -1,3 +1,4 @@
+from core.api_errors import CodedHTTPException, ErrorCode
 import uuid
 
 from fastapi import HTTPException, status
@@ -75,16 +76,17 @@ class LoginService:
             if user and not user.is_deleted:
                 event(db, user.id, "login_failed", "failed")
                 db.commit()
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password",
                 headers={"WWW-Authenticate": "Bearer"},
+                code=ErrorCode.INVALID_CREDENTIALS,
             )
 
         expected_hash = user.password_hash
         user = lock_user(db, user.id)
         if not user or user.password_hash != expected_hash:
-            raise HTTPException(401, 'Invalid email or password')
+            raise CodedHTTPException(401, 'Invalid email or password', code=ErrorCode.INVALID_CREDENTIALS)
         LoginService._check_account_active(user)
         LoginService._check_password_expiry(user)
 
@@ -117,10 +119,10 @@ class LoginService:
         from models.otp_verification_model import VerificationOTP
         initial = db.get(VerificationOTP, challenge_id)
         if initial is None:
-            raise HTTPException(400, 'Invalid or expired login challenge')
+            raise CodedHTTPException(400, 'Invalid or expired login challenge', code=ErrorCode.INVALID_OTP)
         owner = lock_user(db, initial.user_id)
         if owner is None:
-            raise HTTPException(400, 'Invalid or expired login challenge')
+            raise CodedHTTPException(400, 'Invalid or expired login challenge', code=ErrorCode.INVALID_OTP)
         expected_version = owner.session_version
         record = VerificationRepository.get_by_id(
             db=db,
@@ -130,9 +132,10 @@ class LoginService:
         )
 
         if record is None:
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=400,
                 detail="Invalid or expired login challenge",
+                code=ErrorCode.INVALID_OTP,
             )
 
         user = VerificationService.verify_otp(
@@ -150,9 +153,10 @@ class LoginService:
             or not user.is_email_verified
         ):
 
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Login verification is no longer valid",
+                code=ErrorCode.INVALID_OTP,
             )
 
         LoginService._check_account_active(user)
@@ -162,7 +166,7 @@ class LoginService:
             return issue_tokens(user, expected_version)
         user = lock_user(db, user.id)
         if not user or user.session_version != expected_version:
-            raise HTTPException(401, 'Login verification is no longer valid')
+            raise CodedHTTPException(401, 'Login verification is no longer valid', code=ErrorCode.INVALID_OTP)
         LoginService._check_account_active(user)
         tokens = LoginService._generate_tokens(user)
         event(db, user.id, 'login_success')
@@ -187,10 +191,11 @@ class LoginService:
         try:
             user_uuid = uuid.UUID(str(user_id))
         except (ValueError, TypeError, AttributeError):
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid refresh token",
                 headers={"WWW-Authenticate": "Bearer"},
+                code=ErrorCode.SESSION_EXPIRED,
             )
 
         user = UserRepository.get_by_id(
@@ -200,9 +205,10 @@ class LoginService:
 
         if not user or user.is_deleted or not user.is_active or payload.get('sv', 0) != user.session_version:
 
-            raise HTTPException(
+            raise CodedHTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid refresh token",
+                code=ErrorCode.SESSION_EXPIRED,
             )
 
         LoginService._check_account_active(user)

@@ -1,5 +1,5 @@
-"""Metadata for documented HTTP responses, with no runtime error-handler changes."""
-from schemas.response_schema import ErrorResponse, RateLimitResponse, ValidationErrorResponse
+"""Metadata for documented HTTP responses, aligned with runtime error handlers."""
+from core.api_errors import documented_error, error_example
 
 ERRORS = {
     400: ("Invalid request", "Check the submitted information."),
@@ -17,51 +17,39 @@ ERRORS = {
 def api_responses(*statuses: int, success=None, description="Successful response", examples=None, cookie=False, success_status=200):
     """Document current response shapes, without adding response validation or changing serialization."""
     responses = {
-        500: {
-            "description": "Unexpected server error; an unhandled failure may return plain text.",
-            "model": ErrorResponse,
-            "content": {"text/plain": {"schema": {"type": "string"}, "example": "Internal Server Error"}},
-        },
+        500: documented_error(500, "Unexpected server error; proxies may return non-JSON responses."),
     }
+    responses[500]["content"]["text/plain"] = {"schema": {"type": "string"}, "example": "Internal Server Error"}
     if success is not None or examples is not None or cookie:
-        response = {"description": description}
+        response = {"description": description, "headers": {"X-Request-ID": {"schema": {"type": "string", "format": "uuid"}}}}
         if success is not None:
             response["model"] = success
         if examples is not None:
             response["content"] = {"application/json": {"examples": examples}}
         if cookie:
-            response["headers"] = {
+            response["headers"].update({
                 "Set-Cookie": {"description": "Refresh cookie set or cleared when applicable; HttpOnly, SameSite=Lax, Secure in production. No refresh secret in JSON.", "schema": {"type": "string"}},
                 "Cache-Control": {"description": "no-store for cookie/token responses.", "schema": {"type": "string"}},
-            }
+            })
         responses[success_status] = response
 
     for status in statuses:
         if status == 422:
-            responses[status] = {
-                "description": "Invalid fields or business validation failure.",
-                "model": ValidationErrorResponse | ErrorResponse,
-                "content": {"application/json": {"examples": {
-                    "fields": {"summary": "Field validation", "value": {"detail": [{"type": "missing", "loc": ["body", "email"], "msg": "Field required"}]}},
-                    "business": {"summary": "Business validation", "value": {"detail": "Enter a valid organization name."}},
-                }}},
-            }
+            response = documented_error(status, "Invalid fields or business validation failure.")
+            response["content"]["application/json"] = {"examples": {
+                "fields": {"summary": "Field validation", "value": error_example(422, [{"type": "missing", "loc": ["body", "email"], "msg": "Field required"}])},
+                "business": {"summary": "Business validation", "value": error_example(422, "Enter a valid organization name.")},
+            }}
         elif status == 429:
-            responses[status] = {
-                "description": ERRORS[status][0],
-                "model": ErrorResponse | RateLimitResponse,
-                "content": {"application/json": {"examples": {
-                    "cooldown": {"summary": "Verification cooldown", "value": {"detail": ERRORS[status][1]}},
-                    "rate_limit": {"summary": "Request rate limit", "value": {"error": "Rate limit exceeded: 5 per 1 minute"}},
-                }}},
-            }
+            response = documented_error(status, ERRORS[status][0], detail=ERRORS[status][1])
+            response["content"]["application/json"] = {"examples": {
+                "cooldown": {"value": error_example(status, ERRORS[status][1])},
+                "rate_limit": {"value": {**error_example(status), "error": "Rate limit exceeded: 5 per 1 minute"}},
+            }}
         else:
             label, detail = ERRORS[status]
-            responses[status] = {
-                "description": label,
-                "model": ErrorResponse,
-                "content": {"application/json": {"example": {"detail": detail}}},
-            }
+            response = documented_error(status, label, detail=detail)
+        responses[status] = response
     return responses
 
 

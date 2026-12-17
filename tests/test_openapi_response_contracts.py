@@ -53,8 +53,13 @@ def test_managed_browser_auth_has_two_distinct_outcomes(monkeypatch):
         fields = spec["components"]["schemas"][schema["$ref"].split("/")[-1]]["properties"]
         assert "refresh_token" not in fields
     assert "verification_required" in login["200"]["content"]["application/json"]["examples"]
-    assert json_schema(login["429"])["anyOf"]
-    assert json_schema(login["422"])["anyOf"]
+    for status in ("429", "422"):
+        fields = spec["components"]["schemas"][json_schema(login[status])["$ref"].split("/")[-1]]["properties"]
+        assert {"success", "code", "message", "detail", "errors", "request_id"} <= fields.keys()
+        if status == "422":
+            assert {variant["type"] for variant in fields["detail"]["anyOf"]} == {"string", "array"}
+        else:
+            assert "error" in fields
 
 
 def test_profile_and_authorization_account_shapes_are_distinct(monkeypatch):
