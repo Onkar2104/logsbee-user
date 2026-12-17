@@ -11,10 +11,15 @@ from controllers.user_controller import UserController
 from schemas.user_schema import UserCreate, UserUpdate, UserResponse, PasswordChange
 from services.user_settings_service import get_or_create_user_settings
 
+from core.openapi_responses import api_responses
+from schemas import response_schema as contracts
+
 router = APIRouter(prefix="/api/users", tags=["Users"])
 
 
-@router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/", response_model=UserResponse, status_code=status.HTTP_201_CREATED,
+    responses=api_responses(400, 401, 403, 404, 409, 422),
+)
 def create_user(
     data: UserCreate,
     db: Session = Depends(get_db),
@@ -23,7 +28,9 @@ def create_user(
     return UserController.create_user(db, data, current_user)
 
 
-@router.get("/", response_model=list[UserResponse])
+@router.get("/", response_model=list[UserResponse],
+    responses=api_responses(401, 403),
+)
 def get_users(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
@@ -31,7 +38,9 @@ def get_users(
     return UserController.get_users(db, current_user)
 
 
-@router.get("/me")
+@router.get("/me",
+    responses=api_responses(401, 403, success=contracts.CurrentUserResponse),
+)
 def get_current_user_profile(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
@@ -40,7 +49,9 @@ def get_current_user_profile(
     return _identity_context(db, current_user, profile=True)
 
 
-@router.get("/authorization-context")
+@router.get("/authorization-context",
+    responses=api_responses(401, 403, success=contracts.AuthorizationContextResponse),
+)
 def get_authorization_context(
     db: Session = Depends(get_db),
     current_user=Depends(get_current_user),
@@ -94,7 +105,9 @@ def _identity_context(db, current_user, *, profile):
 
 
 
-@router.get("/assignment-members")
+@router.get("/assignment-members",
+    responses=api_responses(401, 403, 422, success=contracts.PaginatedResponse[contracts.AssignmentMemberResponse]),
+)
 def list_assignment_members(
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
@@ -125,7 +138,9 @@ def list_assignment_members(
                            "total_pages": (total+page_size-1)//page_size, "has_next": page*page_size < total, "has_previous": page > 1}}
 
 
-@router.get("/membership/{user_id}")
+@router.get("/membership/{user_id}",
+    responses=api_responses(401, 403, 404, 422, success=contracts.MembershipResponse),
+)
 def verify_same_account_membership(
     user_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -159,7 +174,9 @@ def verify_same_account_membership(
     }
 
 
-@router.get("/{user_id}", response_model=UserResponse)
+@router.get("/{user_id}", response_model=UserResponse,
+    responses=api_responses(401, 403, 404, 422),
+)
 def get_user(
     user_id: uuid.UUID,
     db: Session = Depends(get_db),
@@ -168,7 +185,9 @@ def get_user(
     return UserController.get_user(db, user_id, current_user)
 
 
-@router.patch("/{user_id}", response_model=UserResponse)
+@router.patch("/{user_id}", response_model=UserResponse,
+    responses=api_responses(400, 401, 403, 404, 409, 422),
+)
 def update_user(
     user_id: uuid.UUID,
     data: UserUpdate,
@@ -178,7 +197,9 @@ def update_user(
     return UserController.update_user(db, user_id, data, current_user)
 
 
-@router.delete("/{user_id}")
+@router.delete("/{user_id}",
+    responses=api_responses(400, 401, 403, 404, 422, success=contracts.MessageResponse),
+)
 def delete_user(
     user_id: uuid.UUID,
     reason: Optional[str] = Query(default=None),
@@ -189,7 +210,9 @@ def delete_user(
     return {"message": "User soft-deleted successfully"}
 
 
-@router.post("/change-password")
+@router.post("/change-password",
+    responses=api_responses(400, 401, 403, 422, 429, success=contracts.MessageResponse),
+)
 @limiter.limit("5/minute")
 def change_password(
     request: Request,

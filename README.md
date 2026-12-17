@@ -10,3 +10,45 @@
 Configure the security CRON separately when it runs outside the API process. Set `FRONTEND_APP_URL` to the HTTPS browser app origin when registration expiration reminders are enabled. Use TLS in production and rotate keys by registering the new public key, updating the private mount and key ID, restarting callers, then revoking the previous key.
 
 Check the registered product, issuer, key ID and permission on authentication errors. A timeout can leave an email queued, so normal resend cooldowns still apply. For manual rollback, restore `EMAIL_DELIVERY_MODE=internal` on each caller process with its existing provider credentials and restart it. Review pending centralized work during the cutover to avoid duplicate sends.
+
+## Swagger response contracts for UI developers
+
+Run the service locally from its own virtual environment with the normal local
+database configuration, then open:
+
+- Swagger UI: http://127.0.0.1:8000/docs
+- OpenAPI JSON: http://127.0.0.1:8000/openapi.json
+- ReDoc: http://127.0.0.1:8000/redoc
+
+Every public operation documents its success payload (or the conflict response
+for disabled legacy two-factor operations), with named schemas, nullable fields,
+UUID/date-time formats, and applicable HTTP error responses. Existing response
+serialization and status codes are preserved. New schemas in
+`schemas/response_schema.py` are OpenAPI-only for previously untyped endpoints;
+they intentionally do not filter or coerce existing runtime payloads.
+
+### Integration rules
+
+- Read the HTTP status first. For normal HTTP errors, read `detail`.
+- A 422 can contain a string `detail` or an array of field errors with
+  `type`, `loc`, and `msg`; do not expect raw submitted values.
+- A 429 may contain `detail` (verification cooldown) or `error` (SlowAPI).
+  Respect cooldowns and do not retry automatically.
+- An unhandled server error or an upstream gateway may return non-JSON.
+  Use a generic UI message when the body cannot be parsed safely.
+- Do not infer business behavior by matching English error or success messages.
+- The managed browser password route returns either a two-factor challenge
+  or an access token. Refresh credentials are only in an HttpOnly cookie,
+  not JSON. Legacy login and refresh use their existing separate contracts.
+- Paginated employee, invitation and assignment results include `total_pages`;
+  session and security activity pagination does not. Use `has_next` and
+  `has_previous` for navigation.
+- `verification_email_sent` indicates transport acceptance, not inbox delivery.
+  Password recovery and registration resend messages deliberately avoid
+  confirming whether an account exists.
+- The internal reminder lookup stays excluded from the public Swagger schema.
+- The old two-factor routes return 409; use the password-confirmed security flow.
+
+Run `python -m pytest -q tests/test_openapi_response_contracts.py` to verify
+the documented operations without starting the application or contacting a
+database or email provider. Full regression tests should use disposable test data.

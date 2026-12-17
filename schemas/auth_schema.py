@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr, SecretStr
+from pydantic import BaseModel, EmailStr, Field, SecretStr
 
 
 class LoginRequest(BaseModel):
@@ -11,12 +11,12 @@ class LoginRequest(BaseModel):
 
 class LoginResponse(BaseModel):
 
-    requires_2fa: bool = False
+    requires_2fa: bool = Field(default=False, description="True when a verification code is required before tokens are issued.")
 
-    access_token: str | None = None
-    refresh_token: str | None = None
+    access_token: str | None = Field(default=None, description="Bearer token after sign-in; null while awaiting verification.", examples=["<access-token>"])
+    refresh_token: str | None = Field(default=None, description="Legacy refresh token only; managed browsers receive a cookie instead.", examples=["<refresh-token>"])
 
-    challenge_id: UUID | None = None
+    challenge_id: UUID | None = Field(default=None, description="Supply this identifier with the verification code when requires_2fa is true.")
 
     message: str | None = None
 

@@ -12,6 +12,9 @@ from schemas.forgot_password_schema import (
 )
 from schemas.verification_schema import OtpSubmissionResponse
 
+from core.openapi_responses import api_responses
+from schemas import response_schema as contracts
+
 router = APIRouter(
     prefix="/api/auth/forgot-password",
     tags=["Forgot Password"],
@@ -23,6 +26,7 @@ router = APIRouter(
     response_model=OtpSubmissionResponse,
     summary="Request a password recovery code",
     description="Returns a generic response to preserve account privacy.",
+    responses=api_responses(422, 429),
 )
 @limiter.limit("5/minute")
 def send_otp(
@@ -36,7 +40,9 @@ def send_otp(
     )
 
 
-@router.post("/reset")
+@router.post("/reset",
+    responses=api_responses(400, 422, 429, success=contracts.MessageResponse),
+)
 @limiter.limit("5/minute")
 def reset_password(
     request: Request,
