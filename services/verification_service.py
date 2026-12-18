@@ -1,3 +1,4 @@
+from core.api_errors import CodedHTTPException, ErrorCode
 import hashlib
 import hmac
 import secrets
@@ -164,9 +165,10 @@ class VerificationService:
                 purpose in {"login_2fa", "two_factor_activation", "password_change", "two_factor_change"}
                 and not user.is_email_verified
             ):
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=403,
                     detail="Please verify your email first",
+                    code=ErrorCode.EMAIL_NOT_VERIFIED,
                 )
 
             destination = destination_override or user.email
@@ -225,10 +227,11 @@ class VerificationService:
             )
 
             if now < cooldown_end:
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=429,
                     detail="Please wait before requesting another OTP",
                     headers={"Retry-After": str(max(1, int((cooldown_end-now).total_seconds())+1))},
+                    code=ErrorCode.OTP_COOLDOWN_ACTIVE,
                 )
 
     
@@ -398,7 +401,7 @@ class VerificationService:
 
         elif purpose == "two_factor_activation":
             if not user.is_email_verified:
-                raise HTTPException(status_code=403, detail="Email is not verified")
+                raise CodedHTTPException(status_code=403, detail="Email is not verified", code=ErrorCode.EMAIL_NOT_VERIFIED)
             if get_or_create_user_settings(db, user.id, commit=False).two_factor_enabled:
                 return {"message": "Two-factor authentication is already enabled"}
 
@@ -411,9 +414,10 @@ class VerificationService:
                 )
 
             if not user.is_email_verified:
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=403,
                     detail="Email is not verified",
+                    code=ErrorCode.EMAIL_NOT_VERIFIED,
                 )
 
 
@@ -438,9 +442,10 @@ class VerificationService:
                     record is None
                     or record.user_id != user_id
                 ):
-                    raise HTTPException(
+                    raise CodedHTTPException(
                         status_code=400,
                         detail="Invalid or expired OTP",
+                        code=ErrorCode.INVALID_OTP,
                     )
 
             else:
@@ -456,9 +461,10 @@ class VerificationService:
                 record is None
                 or record.consumed_at is not None
             ):
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=400,
                     detail="No active OTP. Request a new code",
+                    code=ErrorCode.OTP_EXPIRED,
                 )
 
             
@@ -473,9 +479,10 @@ class VerificationService:
 
                 db.commit()
 
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=400,
                     detail="OTP has expired. Request a new code",
+                    code=ErrorCode.OTP_EXPIRED,
                 )
 
           
@@ -523,9 +530,10 @@ class VerificationService:
 
                 db.commit()
 
-                raise HTTPException(
+                raise CodedHTTPException(
                     status_code=400,
                     detail="Invalid OTP",
+                    code=ErrorCode.INVALID_OTP,
                 )
 
           

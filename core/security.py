@@ -1,3 +1,4 @@
+from core.api_errors import CodedHTTPException, ErrorCode
 from pwdlib import PasswordHash
 from datetime import datetime, timedelta, timezone
 from uuid import uuid4
@@ -86,8 +87,9 @@ def decode_token(token: str, expected_type: str) -> dict:
         return payload
 
     except jwt.InvalidTokenError:
-        raise HTTPException(
+        raise CodedHTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid or expired token.",
             headers={"WWW-Authenticate": "Bearer"},
+            code=ErrorCode.SESSION_EXPIRED,
         )

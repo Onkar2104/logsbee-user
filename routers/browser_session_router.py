@@ -1,4 +1,5 @@
 """Same-origin browser flow. Refresh secrets never appear in JSON responses."""
+from core.api_errors import CodedHTTPException, ErrorCode
 from urllib.parse import urlsplit
 from uuid import UUID
 from pydantic import BaseModel
@@ -59,7 +60,7 @@ def browser_login(request: Request, response: Response, data: LoginRequest, db: 
 def browser_verify(request: Request, response: Response, data: VerifyLoginOTPRequest, db: Session = Depends(get_db)):
     check_origin(request)
     if not data.otp.isascii() or not data.otp.isdigit() or len(data.otp) != 6:
-        raise HTTPException(400, "Invalid verification code")
+        raise CodedHTTPException(400, "Invalid verification code", code=ErrorCode.INVALID_OTP)
     return LoginService.verify_login_otp(db, data.challenge_id, data.otp,
         issue_tokens=lambda user, version: cookie_response(response, create_session(db, user.id, version, request.headers.get("user-agent"))))
 

@@ -1,4 +1,5 @@
 """Personal security settings; authenticated user identity is authoritative."""
+from core.api_errors import CodedHTTPException, ErrorCode
 from typing import Literal
 from uuid import UUID
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -38,9 +39,9 @@ def confirmed_user(db, current_user, password):
     expected = current_user.session_version
     user = lock_user(db, current_user.id)
     if not eligible(user) or user.session_version != expected:
-        raise HTTPException(401, "Sign in again")
+        raise CodedHTTPException(401, "Sign in again", code=ErrorCode.SESSION_EXPIRED)
     if not verify_password(password.get_secret_value(), user.password_hash):
-        raise HTTPException(400, "Current password is incorrect")
+        raise CodedHTTPException(400, "Current password is incorrect", code=ErrorCode.INCORRECT_CURRENT_PASSWORD)
     return user
 
 def session_id(credentials):

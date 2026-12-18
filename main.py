@@ -1,9 +1,8 @@
 from contextlib import asynccontextmanager
 
 from core.performance import PerformanceMiddleware
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
+from core.api_errors import RequestIdMiddleware, handle_rate_limit_error, install_api_errors
 from fastapi.middleware.cors import CORSMiddleware
 
 from core.config import settings
@@ -44,7 +43,6 @@ from core.role_seed import seed_roles
 from core.permission_catalogue import seed_permissions
 from core.limiter import limiter
 
-from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 
 
@@ -62,7 +60,6 @@ app = FastAPI(
     description="Identity, organization, employee, authentication and account security API. Response schemas document the existing JSON contracts; browser refresh credentials remain in HttpOnly cookies. See individual operations for status-specific responses.",
     lifespan=email_delivery_lifespan,
 )
-app.add_middleware(PerformanceMiddleware)
 
 # CORS origins are configured through CORS_ORIGINS in the environment.
 cors_origins = [
@@ -71,18 +68,11 @@ cors_origins = [
     if origin.strip()
 ]
 app.state.limiter = limiter
-app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+install_api_errors(app)
+app.add_middleware(PerformanceMiddleware)
+app.add_exception_handler(RateLimitExceeded, handle_rate_limit_error)
 
 
-@app.exception_handler(RequestValidationError)
-async def safe_validation_error(request: Request, exc: RequestValidationError):
-    # Retain standard 422 error locations/messages, never echo submitted secrets
-    # (including validation failures involving a complete request body).
-    detail = [{"type": err.get("type", "validation_error"),
-               "loc": list(err.get("loc", ())),
-               "msg": err.get("msg", "Invalid input")}
-              for err in exc.errors()]
-    return JSONResponse(status_code=422, content={"detail": detail})
 
 # For a new database this creates the schema. Existing databases require
 # explicit migrations; create_all does not alter existing table definitions.
@@ -119,5 +109,8 @@ app = CORSMiddleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
-    expose_headers=["Server-Timing"],
+    expose_headers=["Server-Timing", "X-Request-ID"],
 )
+
+# Outside CORS so even preflight responses carry a request ID.
+app = RequestIdMiddleware(app)
